@@ -1,0 +1,584 @@
+import fs from 'fs';
+import path from 'path';
+import { randomBytes } from 'crypto';
+import { createClient } from '@supabase/supabase-js';
+
+function loadEnvLocal() {
+  const envPath = path.resolve(process.cwd(), '.env.local');
+  if (!fs.existsSync(envPath)) return;
+  const content = fs.readFileSync(envPath, 'utf-8');
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eqIndex = trimmed.indexOf('=');
+    if (eqIndex === -1) continue;
+    const key = trimmed.slice(0, eqIndex).trim();
+    const val = trimmed.slice(eqIndex + 1).trim();
+    if (!process.env[key]) {
+      process.env[key] = val;
+    }
+  }
+}
+
+interface TestResult {
+  name: string;
+  passed: boolean;
+  detail: string;
+}
+
+function extractSetCookies(headers: Headers): string {
+  const raw = headers.getSetCookie ? headers.getSetCookie() : [];
+  if (raw.length > 0) {
+    return raw.map((c) => c.split(';')[0]).join('; ');
+  }
+  const single = headers.get('set-cookie');
+  if (!single) return '';
+  return single
+    .split(/,(?=[^;]+=[^;]+)/)
+    .map((c) => c.split(';')[0].trim())
+    .join('; ');
+}
+
+async function apiLogin(
+  baseUrl: string,
+  payload: {
+    mode: 'team' | 'management';
+    teamCode?: string;
+    username: string;
+    password: string;
+  }
+): Promise<string | null> {
+  const res = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) return null;
+  return extractSetCookies(res.headers);
+}
+
+async function main() {
+  loadEnvLocal();
+
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  const secretKey = process.env.SUPABASE_SECRET_KEY;
+  const baseUrl = process.env.TEST_BASE_URL || 'http://localhost:3000';
+
+  if (!supabaseUrl || !publishableKey || !secretKey) {
+    console.error(
+      'GAGAL: Variabel NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, atau SUPABASE_SECRET_KEY belum diisi di .env.local.'
+    );
+    process.exit(1);
+  }
+
+  const admin = createClient(supabaseUrl, secretKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+
+  const runId = randomBytes(4).toString('hex');
+  const tempPassword = `Uji!${randomBytes(8).toString('hex')}`;
+  const createdUserIds: string[] = [];
+  const createdTeamIds: string[] = [];
+  let storagePathToClean: string | null = null;
+  const results: TestResult[] = [];
+
+  const record = (name: string, passed: boolean, detail: string) => {
+    results.push({ name, passed, detail });
+  };
+
+  async function createTestUser(opts: {
+    username: string;
+    fullName: string;
+    role: 'manpro' | 'ketua' | 'anggota';
+    teamId: string | null;
+  }) {
+    const internalEmail = `uji_${runId}_${opts.username}@internal.timsync.local`;
+    const { data: authData, error: authErr } =
+      await admin.auth.admin.createUser({
+        email: internalEmail,
+        password: tempPassword,
+        email_confirm: true,
+      });
+    if (authErr || !authData.user) {
+      throw new Error(`Gagal membuat user uji ${opts.username}: ${authErr?.message}`);
+    }
+    createdUserIds.push(authData.user.id);
+
+    const { error: profErr } = await admin.from('profiles').insert({
+      id: authData.user.id,
+      username: opts.username,
+      full_name: opts.fullName,
+      role: opts.role,
+      team_id: opts.teamId,
+      must_change_password: false,
+      is_active: true,
+    });
+    if (profErr) {
+      throw new Error(`Gagal membuat profil uji ${opts.username}: ${profErr.message}`);
+    }
+
+    return { id: authData.user.id, email: internalEmail, username: opts.username };
+  }
+
+  try {
+    console.log('Menyiapkan data uji sementara untuk Tim A dan Tim B...');
+
+    const manpro = await createTestUser({
+      username: `manpro_${runId}`,
+      fullName: 'Manpro Uji',
+      role: 'manpro',
+      teamId: null,
+    });
+
+    const { data: teamA, error: teamAErr } = await admin
+      .from('teams')
+      .insert({
+        name: `Tim Uji A ${runId}`,
+        code: `TA${runId.toUpperCase()}`,
+        created_by: manpro.id,
+        is_active: true,
+      })
+      .select('*')
+      .single();
+    if (teamAErr || !teamA) throw new Error('Gagal membuat Tim A');
+    createdTeamIds.push(teamA.id);
+
+    const { data: teamB, error: teamBErr } = await admin
+      .from('teams')
+      .insert({
+        name: `Tim Uji B ${runId}`,
+        code: `TB${runId.toUpperCase()}`,
+        created_by: manpro.id,
+        is_active: true,
+      })
+      .select('*')
+      .single();
+    if (teamBErr || !teamB) throw new Error('Gagal membuat Tim B');
+    createdTeamIds.push(teamB.id);
+
+    const ketuaA = await createTestUser({
+      username: `ketua_a_${runId}`,
+      fullName: 'Ketua Tim A',
+      role: 'ketua',
+      teamId: teamA.id,
+    });
+    const anggotaA = await createTestUser({
+      username: `anggota_a_${runId}`,
+      fullName: 'Anggota Tim A',
+      role: 'anggota',
+      teamId: teamA.id,
+    });
+    const ketuaB = await createTestUser({
+      username: `ketua_b_${runId}`,
+      fullName: 'Ketua Tim B',
+      role: 'ketua',
+      teamId: teamB.id,
+    });
+    const anggotaB = await createTestUser({
+      username: `anggota_b_${runId}`,
+      fullName: 'Anggota Tim B',
+      role: 'anggota',
+      teamId: teamB.id,
+    });
+
+    const { data: taskA, error: taskAErr } = await admin
+      .from('tasks')
+      .insert({
+        team_id: teamA.id,
+        title: `Tugas Rahasia Tim A ${runId}`,
+        description: 'Data uji isolasi tim',
+        priority: 'sedang',
+        deadline: new Date(Date.now() + 86400000).toISOString(),
+        created_by: ketuaA.id,
+      })
+      .select('*')
+      .single();
+    if (taskAErr || !taskA) throw new Error('Gagal membuat tugas uji Tim A');
+
+    const dummyPng = Buffer.from(
+      '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+      'hex'
+    );
+    storagePathToClean = `${teamA.id}/${taskA.id}/${anggotaA.id}/bukti-uji.png`;
+    const { error: uploadErr } = await admin.storage
+      .from('task-evidence')
+      .upload(storagePathToClean, dummyPng, {
+        contentType: 'image/png',
+        upsert: true,
+      });
+    if (uploadErr) {
+      throw new Error(`Gagal mengunggah bukti uji ke Storage: ${uploadErr.message}`);
+    }
+
+    const { error: assignInsertErr } = await admin.from('task_assignees').insert({
+      task_id: taskA.id,
+      user_id: anggotaA.id,
+      status: 'menunggu_review',
+      evidence_url: storagePathToClean,
+      evidence_type: 'file',
+    });
+    if (assignInsertErr) {
+      throw new Error(`Gagal insert task_assignees uji: ${assignInsertErr.message}`);
+    }
+
+    // =========================================================
+    // BAGIAN 0: Kontrol Positif Tim A (Supabase Client RLS & Storage)
+    // =========================================================
+    const clientAnggotaA = createClient(supabaseUrl, publishableKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+    const { error: signInAErr } = await clientAnggotaA.auth.signInWithPassword({
+      email: anggotaA.email,
+      password: tempPassword,
+    });
+    if (signInAErr) {
+      throw new Error('Gagal login Supabase client sebagai Anggota Tim A');
+    }
+
+    const { data: ownTasksA, error: ownTasksAErr } = await clientAnggotaA
+      .from('tasks')
+      .select('id')
+      .eq('id', taskA.id);
+    record(
+      '[Kontrol Positif RLS] Anggota Tim A baca tugas Tim A',
+      (ownTasksA?.length ?? 0) === 1,
+      `Baris terbaca: ${ownTasksA?.length ?? 0}${ownTasksAErr ? ` (err: ${ownTasksAErr.message})` : ''}`
+    );
+
+    const { data: ownAssignA, error: ownAssignAErr } = await clientAnggotaA
+      .from('task_assignees')
+      .select('id')
+      .eq('task_id', taskA.id);
+    record(
+      '[Kontrol Positif RLS] Anggota Tim A baca task_assignees Tim A',
+      (ownAssignA?.length ?? 0) === 1,
+      `Baris terbaca: ${ownAssignA?.length ?? 0}${ownAssignAErr ? ` (err: ${ownAssignAErr.message})` : ''}`
+    );
+
+    const { data: ownDownload, error: ownDownloadErr } =
+      await clientAnggotaA.storage
+        .from('task-evidence')
+        .download(storagePathToClean);
+    record(
+      '[Kontrol Positif Storage] Anggota Tim A unduh bukti Tim A',
+      !ownDownloadErr && Boolean(ownDownload),
+      ownDownloadErr ? `Gagal: ${ownDownloadErr.message}` : 'Berhasil diunduh'
+    );
+
+    // =========================================================
+    // BAGIAN 1: Uji Isolasi Supabase Client (Ketua B & Anggota B)
+    // =========================================================
+    const attackers = [
+      { label: 'Ketua Tim B', user: ketuaB },
+      { label: 'Anggota Tim B', user: anggotaB },
+    ];
+
+    for (const attacker of attackers) {
+      const clientAttacker = createClient(supabaseUrl, publishableKey, {
+        auth: { autoRefreshToken: false, persistSession: false },
+      });
+      const { error: signInAttErr } =
+        await clientAttacker.auth.signInWithPassword({
+          email: attacker.user.email,
+          password: tempPassword,
+        });
+      if (signInAttErr) {
+        throw new Error(`Gagal login Supabase client sebagai ${attacker.label}`);
+      }
+
+      const { data: readTasksA } = await clientAttacker
+        .from('tasks')
+        .select('id')
+        .eq('id', taskA.id);
+      record(
+        `[RLS] ${attacker.label} baca tasks Tim A via Supabase client`,
+        (readTasksA?.length ?? 0) === 0,
+        `Baris terbaca: ${readTasksA?.length ?? 0}`
+      );
+
+      const { data: readAssignA } = await clientAttacker
+        .from('task_assignees')
+        .select('id')
+        .eq('task_id', taskA.id);
+      record(
+        `[RLS] ${attacker.label} baca task_assignees Tim A via Supabase client`,
+        (readAssignA?.length ?? 0) === 0,
+        `Baris terbaca: ${readAssignA?.length ?? 0}`
+      );
+
+      const { data: updatedTasksA } = await clientAttacker
+        .from('tasks')
+        .update({ title: 'DISUSUP_TIM_B' })
+        .eq('id', taskA.id)
+        .select('id');
+      record(
+        `[RLS] ${attacker.label} ubah tasks Tim A via Supabase client`,
+        (updatedTasksA?.length ?? 0) === 0,
+        `Baris terubah: ${updatedTasksA?.length ?? 0}`
+      );
+
+      const { data: downloadedFile, error: downloadErr } =
+        await clientAttacker.storage
+          .from('task-evidence')
+          .download(storagePathToClean);
+      record(
+        `[Storage RLS] ${attacker.label} unduh bukti Tim A via Supabase client`,
+        Boolean(downloadErr) || !downloadedFile,
+        downloadErr
+          ? `Ditolak (${downloadErr.message})`
+          : 'BERHASIL TERUNDUH (BAHAYA)'
+      );
+
+      const { data: readAudit } = await clientAttacker
+        .from('audit_logs')
+        .select('id')
+        .limit(5);
+      record(
+        `[RLS] ${attacker.label} baca audit_logs via Supabase client`,
+        (readAudit?.length ?? 0) === 0,
+        `Baris terbaca: ${readAudit?.length ?? 0}`
+      );
+    }
+
+    // =========================================================
+    // BAGIAN 2: Uji Append-Only audit_logs & Delete Tim/Profil
+    // =========================================================
+    const tempTeam = await admin
+      .from('teams')
+      .insert({
+        name: `Tim Hapus ${runId}`,
+        code: `TH${runId.toUpperCase()}`,
+        created_by: manpro.id,
+        is_active: true,
+      })
+      .select('id')
+      .single();
+
+    if (tempTeam.data) {
+      const { data: auditRow } = await admin
+        .from('audit_logs')
+        .insert({
+          actor_id: ketuaA.id,
+          actor_username: ketuaA.username,
+          actor_role: 'ketua',
+          team_id: tempTeam.data.id,
+          team_name: `Tim Hapus ${runId}`,
+          action: 'UJI_APPEND_ONLY',
+        })
+        .select('id')
+        .single();
+
+      if (auditRow) {
+        const { error: mutErr } = await admin
+          .from('audit_logs')
+          .update({ action: 'DIUBAH' })
+          .eq('id', auditRow.id);
+        record(
+          '[Audit Log] Trigger menolak UPDATE pada audit_logs',
+          Boolean(mutErr),
+          mutErr ? `Ditolak (${mutErr.message})` : 'BERHASIL DIUBAH (BAHAYA)'
+        );
+      }
+
+      const { error: delTempTeamErr } = await admin
+        .from('teams')
+        .delete()
+        .eq('id', tempTeam.data.id);
+      record(
+        '[Audit Log FK] Hapus tim yang punya audit_logs tidak terblokir trigger',
+        !delTempTeamErr,
+        delTempTeamErr
+          ? `Gagal: ${delTempTeamErr.message}`
+          : 'Berhasil dihapus tanpa error trigger'
+      );
+    }
+
+    // =========================================================
+    // BAGIAN 3: Uji API Route Next.js (Kontrol Positif + Penyerang)
+    // =========================================================
+    let serverReachable = true;
+    try {
+      await fetch(`${baseUrl}/login`, { method: 'GET' });
+    } catch {
+      serverReachable = false;
+    }
+
+    if (!serverReachable) {
+      record(
+        '[API Route] Koneksi ke server Next.js',
+        false,
+        `Server tidak berjalan di ${baseUrl}. Jalankan "npm run dev" lalu ulangi script ini.`
+      );
+    } else {
+      const cookieKetuaA = await apiLogin(baseUrl, {
+        mode: 'team',
+        teamCode: teamA.code,
+        username: ketuaA.username,
+        password: tempPassword,
+      });
+      const cookieAnggotaA = await apiLogin(baseUrl, {
+        mode: 'team',
+        teamCode: teamA.code,
+        username: anggotaA.username,
+        password: tempPassword,
+      });
+      const cookieKetuaB = await apiLogin(baseUrl, {
+        mode: 'team',
+        teamCode: teamB.code,
+        username: ketuaB.username,
+        password: tempPassword,
+      });
+      const cookieAnggotaB = await apiLogin(baseUrl, {
+        mode: 'team',
+        teamCode: teamB.code,
+        username: anggotaB.username,
+        password: tempPassword,
+      });
+
+      if (!cookieKetuaA || !cookieAnggotaA || !cookieKetuaB || !cookieAnggotaB) {
+        record(
+          '[API Route] Login sesi uji via /api/auth/login',
+          false,
+          'Gagal memperoleh cookie sesi login.'
+        );
+      } else {
+        // Kontrol Positif API Tim A
+        const resPosGet = await fetch(`${baseUrl}/api/tasks/${taskA.id}`, {
+          headers: { Cookie: cookieKetuaA },
+        });
+        const posGetBody = !resPosGet.ok ? await resPosGet.text() : '';
+        record(
+          '[Kontrol Positif API] Ketua Tim A baca tugas Tim A',
+          resPosGet.status === 200,
+          `HTTP ${resPosGet.status}${posGetBody ? ` (${posGetBody})` : ''}`
+        );
+
+        const resPosEv = await fetch(
+          `${baseUrl}/api/tasks/${taskA.id}/evidence?path=${encodeURIComponent(storagePathToClean)}`,
+          { headers: { Cookie: cookieAnggotaA }, redirect: 'manual' }
+        );
+        const posEvBody = resPosEv.status >= 400 ? await resPosEv.text() : '';
+        record(
+          '[Kontrol Positif API] Anggota Tim A unduh bukti Tim A',
+          resPosEv.status === 307 || resPosEv.status === 200,
+          `HTTP ${resPosEv.status}${posEvBody ? ` (${posEvBody})` : ''}`
+        );
+
+        // Uji Penyerang Tim B (Ketua B & Anggota B)
+        const apiAttackers = [
+          { label: 'Ketua Tim B', cookie: cookieKetuaB },
+          { label: 'Anggota Tim B', cookie: cookieAnggotaB },
+        ];
+
+        for (const att of apiAttackers) {
+          const resGetTask = await fetch(`${baseUrl}/api/tasks/${taskA.id}`, {
+            headers: { Cookie: att.cookie },
+          });
+          record(
+            `[API] ${att.label} baca tugas Tim A (GET /api/tasks/[id])`,
+            resGetTask.status === 403 || resGetTask.status === 404,
+            `HTTP ${resGetTask.status}`
+          );
+
+          const resPatchTask = await fetch(`${baseUrl}/api/tasks/${taskA.id}`, {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              Cookie: att.cookie,
+            },
+            body: JSON.stringify({ title: 'Diubah Tim B' }),
+          });
+          record(
+            `[API] ${att.label} ubah tugas Tim A (PATCH /api/tasks/[id])`,
+            resPatchTask.status === 403 || resPatchTask.status === 404,
+            `HTTP ${resPatchTask.status}`
+          );
+
+          const resGetEvidence = await fetch(
+            `${baseUrl}/api/tasks/${taskA.id}/evidence?path=${encodeURIComponent(storagePathToClean)}`,
+            { headers: { Cookie: att.cookie }, redirect: 'manual' }
+          );
+          record(
+            `[API] ${att.label} unduh bukti Tim A (GET /api/tasks/[id]/evidence)`,
+            resGetEvidence.status === 403 || resGetEvidence.status === 404,
+            `HTTP ${resGetEvidence.status}`
+          );
+        }
+
+        // Anggota A mencoba mengubah status menjadi "selesai" langsung
+        const resMemberComplete = await fetch(
+          `${baseUrl}/api/tasks/${taskA.id}/assignee`,
+          {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              Cookie: cookieAnggotaA,
+            },
+            body: JSON.stringify({
+              action: 'update_status',
+              status: 'selesai',
+            }),
+          }
+        );
+        record(
+          '[API] Anggota A ubah status langsung ke "selesai"',
+          resMemberComplete.status === 400 || resMemberComplete.status === 403,
+          `HTTP ${resMemberComplete.status}`
+        );
+
+        // Anggota A mencoba memanggil action "approve" milik Ketua
+        const resMemberApprove = await fetch(
+          `${baseUrl}/api/tasks/${taskA.id}/assignee`,
+          {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              Cookie: cookieAnggotaA,
+            },
+            body: JSON.stringify({
+              action: 'approve',
+              assignee_user_id: anggotaA.id,
+            }),
+          }
+        );
+        record(
+          '[API] Anggota A panggil action "approve" milik Ketua',
+          resMemberApprove.status === 403,
+          `HTTP ${resMemberApprove.status}`
+        );
+      }
+    }
+  } finally {
+    console.log('\nMembersihkan data uji sementara...');
+    if (storagePathToClean) {
+      await admin.storage.from('task-evidence').remove([storagePathToClean]);
+    }
+    for (const teamId of createdTeamIds) {
+      await admin.from('tasks').delete().eq('team_id', teamId);
+      await admin.from('teams').delete().eq('id', teamId);
+    }
+    for (const userId of createdUserIds) {
+      await admin.from('profiles').delete().eq('id', userId);
+      await admin.auth.admin.deleteUser(userId);
+    }
+  }
+
+  console.log('\n=== HASIL UJI ISOLASI TIM & HAK AKSES ===');
+  let passedCount = 0;
+  for (const r of results) {
+    const label = r.passed ? 'LULUS' : 'GAGAL';
+    if (r.passed) passedCount++;
+    console.log(`[${label}] ${r.name} -> ${r.detail}`);
+  }
+  console.log(`\nRingkasan: ${passedCount}/${results.length} kasus LULUS.`);
+
+  if (passedCount !== results.length) {
+    process.exit(1);
+  }
+}
+
+main().catch((err) => {
+  console.error('Terjadi kesalahan saat menjalankan uji isolasi:', err.message);
+  process.exit(1);
+});
