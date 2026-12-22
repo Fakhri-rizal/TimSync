@@ -22,9 +22,8 @@ export default async function NotificationsPage() {
       <NotificationsClient
         userId={profile.id}
         username={profile.username}
-        fullName={profile.full_name}
-        notificationEmail={profile.notification_email ?? ''}
-        initialWhatsappNumber={profile.whatsapp_number ?? ''}
+        initialWhatsappNumber={profile.whatsapp_number ?? null}
+        initialWhatsappVerified={profile.whatsapp_verified}
         initialNotifications={(data ?? []) as AppNotification[]}
       />
     </AppShell>

@@ -25,6 +25,7 @@ export interface Profile {
   created_by: string | null;
   notification_email: string | null;
   whatsapp_number: string | null;
+  whatsapp_verified: boolean;
   must_change_password: boolean;
   is_active: boolean;
   failed_login_attempts: number;

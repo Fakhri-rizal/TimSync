@@ -15,11 +15,12 @@ export interface DispatchNotificationInput {
 }
 
 /**
- * Mengirim notifikasi ke semua kanal:
+ * Mengirim notifikasi ke semua kanal secara terisolasi (Promise.allSettled):
  * 1) Dalam aplikasi (tabel notifications + Realtime)
- * 2) WhatsApp (Meta Cloud API / Gateway HTTP atau simulasi log)
+ * 2) WhatsApp (hanya ke akun dengan whatsapp_verified = true)
  * 3) Email (Resend atau simulasi log)
  * 4) Web Push (VAPID atau simulasi log)
+ * Kegagalan salah satu kanal tidak pernah menggagalkan aksi utama.
  */
 export async function dispatchNotification(
   input: DispatchNotificationInput
@@ -47,7 +48,9 @@ export async function dispatchNotification(
 
     const { data: recipients } = await admin
       .from('profiles')
-      .select('id, notification_email, whatsapp_number, is_active')
+      .select(
+        'id, notification_email, whatsapp_number, whatsapp_verified, is_active'
+      )
       .in('id', uniqueUserIds)
       .eq('is_active', true);
 
@@ -56,13 +59,13 @@ export async function dispatchNotification(
       .map((r) => r.notification_email)
       .filter((email): email is string => Boolean(email && email.trim()));
     const whatsappTargets = (recipients ?? [])
-      .map((r) => r.whatsapp_number)
-      .filter((wa): wa is string => Boolean(wa && wa.trim()));
+      .filter((r) => r.whatsapp_verified === true && r.whatsapp_number)
+      .map((r) => r.whatsapp_number as string);
 
     const targetUrl =
       input.url ?? (input.taskId ? `/tugas/${input.taskId}` : '/notifikasi');
 
-    await Promise.all([
+    await Promise.allSettled([
       sendWebPushToUsers(activeIds, {
         title: input.title,
         body: input.body,

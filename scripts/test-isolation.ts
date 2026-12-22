@@ -336,7 +336,7 @@ async function main() {
     // Uji Kolom Sensitif profiles tidak boleh terbaca pengguna lain
     const { data: sensCols, error: sensColsErr } = await clientAnggotaA
       .from('profiles')
-      .select('notification_email, whatsapp_number, failed_login_attempts, locked_until')
+      .select('notification_email, whatsapp_number, whatsapp_verified, failed_login_attempts, locked_until')
       .eq('id', ketuaA.id);
     record(
       '[Keamanan Kolom] Kolom sensitif profiles tidak dapat dibaca pengguna lain via client',
@@ -1026,6 +1026,97 @@ async function main() {
           '[Keamanan CSP] Header CSP produksi memakai nonce tanpa unsafe-eval',
           hasNonce && noUnsafeEvalInProd,
           `hasNonce=${hasNonce}, noUnsafeEval=${noUnsafeEvalInProd}`
+        );
+
+        // Uji WhatsApp OTP, masa berlaku, batas percobaan, nonaktifkan, dan isolasi kegagalan WA
+        const testWaNumber = `628199${String(Math.floor(1000000 + Math.random() * 8999999))}`;
+        const resReqOtp = await fetch(`${baseUrl}/api/profile/whatsapp`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: baseUrl,
+            Cookie: cookieKetuaA,
+          },
+          body: JSON.stringify({
+            action: 'request_otp',
+            whatsapp_number: testWaNumber,
+          }),
+        });
+        record(
+          '[WhatsApp OTP] Permintaan kode OTP berhasil (200)',
+          resReqOtp.status === 200,
+          `HTTP ${resReqOtp.status}`
+        );
+
+        // Simulasikan 5x salah OTP -> terkunci di percobaan ke-5 (429)
+        let fifthStatus = 0;
+        for (let attempt = 1; attempt <= 5; attempt++) {
+          const resWrongOtp = await fetch(`${baseUrl}/api/profile/whatsapp`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Origin: baseUrl,
+              Cookie: cookieKetuaA,
+            },
+            body: JSON.stringify({ action: 'verify_otp', otp: '000000' }),
+          });
+          if (attempt === 5) fifthStatus = resWrongOtp.status;
+        }
+        record(
+          '[WhatsApp OTP] 5x salah OTP memblokir verifikasi (429)',
+          fifthStatus === 429,
+          `HTTP percobaan ke-5: ${fifthStatus}`
+        );
+
+        // Nonaktifkan WA via DELETE
+        const resDisableWa = await fetch(`${baseUrl}/api/profile/whatsapp`, {
+          method: 'DELETE',
+          headers: {
+            Origin: baseUrl,
+            Cookie: cookieKetuaA,
+          },
+        });
+        record(
+          '[WhatsApp] Nonaktifkan notifikasi WhatsApp berhasil (200)',
+          resDisableWa.status === 200,
+          `HTTP ${resDisableWa.status}`
+        );
+
+        // Kegagalan WA tidak menggagalkan aksi utama (buat tugas dengan penerima punya WA aktif saat gateway gagal)
+        const prevGwUrl = process.env.WHATSAPP_GATEWAY_URL;
+        const prevGwTok = process.env.WHATSAPP_GATEWAY_TOKEN;
+        process.env.WHATSAPP_GATEWAY_URL = 'http://127.0.0.1:59999/unreachable';
+        process.env.WHATSAPP_GATEWAY_TOKEN = 'dummy';
+        await admin
+          .from('profiles')
+          .update({ whatsapp_number: testWaNumber, whatsapp_verified: true })
+          .eq('id', anggotaA.id);
+
+        const resTaskWithBrokenWa = await fetch(`${baseUrl}/api/tasks`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: baseUrl,
+            Cookie: cookieKetuaA,
+          },
+          body: JSON.stringify({
+            title: `Tugas Uji WA Gagal ${runId}`,
+            description: 'Uji isolasi kegagalan WA',
+            priority: 'sedang',
+            deadline: new Date(Date.now() + 86400000).toISOString(),
+            assignAll: false,
+            assigneeIds: [anggotaA.id],
+          }),
+        });
+        if (prevGwUrl === undefined) delete process.env.WHATSAPP_GATEWAY_URL;
+        else process.env.WHATSAPP_GATEWAY_URL = prevGwUrl;
+        if (prevGwTok === undefined) delete process.env.WHATSAPP_GATEWAY_TOKEN;
+        else process.env.WHATSAPP_GATEWAY_TOKEN = prevGwTok;
+
+        record(
+          '[WhatsApp Isolasi] Kegagalan kirim WA tidak menggagalkan aksi utama buat tugas (201)',
+          resTaskWithBrokenWa.status === 201,
+          `HTTP ${resTaskWithBrokenWa.status}`
         );
 
         // Akun belum ganti password ditolak API route
