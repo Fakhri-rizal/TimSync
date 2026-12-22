@@ -1,8 +1,17 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Bell, BellOff, Share, PlusSquare, Smartphone } from 'lucide-react';
+import {
+  Bell,
+  BellOff,
+  Share,
+  PlusSquare,
+  Smartphone,
+  AlertTriangle,
+} from 'lucide-react';
 import { useToast } from '@/components/ToastProvider';
+
+const PUSH_TIMEOUT_MS = 10_000;
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -15,12 +24,42 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return outputArray;
 }
 
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  timeoutMessage: string
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error(timeoutMessage));
+    }, ms);
+    promise.then(
+      (val) => {
+        window.clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function ensureServiceWorkerRegistered(): Promise<ServiceWorkerRegistration> {
+  await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+  return await navigator.serviceWorker.ready;
+}
+
 export function PushNotificationSetup() {
   const { showToast } = useToast();
   const [supported, setSupported] = useState(false);
   const [isIosSafariBrowser, setIsIosSafariBrowser] = useState(false);
+  const [permissionState, setPermissionState] =
+    useState<NotificationPermission>('default');
   const [subscribed, setSubscribed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [statusError, setStatusError] = useState('');
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -45,60 +84,126 @@ export function PushNotificationSetup() {
       'Notification' in window;
     setSupported(canPush);
 
+    if ('Notification' in window) {
+      setPermissionState(Notification.permission);
+    }
+
     if (canPush) {
-      navigator.serviceWorker.ready
+      withTimeout(
+        ensureServiceWorkerRegistered(),
+        PUSH_TIMEOUT_MS,
+        'Pendaftaran Service Worker melebihi batas waktu.'
+      )
         .then((reg) => reg.pushManager.getSubscription())
         .then((sub) => {
           setSubscribed(Boolean(sub));
         })
-        .catch(() => {});
+        .catch((err) => {
+          console.error('[PUSH_INIT_ERROR]', err);
+        });
     }
   }, []);
 
   async function handleEnablePush() {
     if (busy) return;
+    setStatusError('');
+
     const vapidKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim();
     if (!vapidKey) {
-      showToast(
-        'error',
-        'Kunci VAPID Web Push belum dikonfigurasi di server (.env.local).'
-      );
+      const msg =
+        'Kunci VAPID Web Push belum dikonfigurasi di server (.env.local).';
+      setStatusError(msg);
+      showToast('error', msg);
+      return;
+    }
+
+    if (Notification.permission === 'denied') {
+      setPermissionState('denied');
+      const msg =
+        'Izin notifikasi saat ini diblokir oleh browser. Ikuti panduan di bawah untuk membukanya.';
+      setStatusError(msg);
+      showToast('error', msg);
       return;
     }
 
     setBusy(true);
     const toastId = showToast('loading', 'Mengaktifkan notifikasi push...');
+
     try {
-      const permission = await Notification.requestPermission();
+      const reg = await withTimeout(
+        ensureServiceWorkerRegistered(),
+        PUSH_TIMEOUT_MS,
+        'Service Worker gagal siap dalam 10 detik. Pastikan /sw.js dapat diakses dan muat ulang halaman.'
+      );
+
+      const permission = await withTimeout(
+        Notification.requestPermission(),
+        PUSH_TIMEOUT_MS,
+        'Permintaan izin notifikasi melebihi batas waktu 10 detik.'
+      );
+      setPermissionState(permission);
+
       if (permission !== 'granted') {
-        showToast('error', 'Izin notifikasi ditolak oleh browser.', toastId);
+        const msg =
+          permission === 'denied'
+            ? 'Izin notifikasi diblokir oleh browser. Ikuti panduan di bawah untuk membuka blokir.'
+            : 'Izin notifikasi belum diberikan.';
+        setStatusError(msg);
+        showToast('error', msg, toastId);
         return;
       }
 
-      const reg = await navigator.serviceWorker.ready;
       const appServerKey = urlBase64ToUint8Array(vapidKey);
-      const sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: appServerKey.buffer as ArrayBuffer,
-      });
+      const sub = await withTimeout(
+        reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: appServerKey.buffer as ArrayBuffer,
+        }),
+        PUSH_TIMEOUT_MS,
+        'Langganan push gagal dalam 10 detik. Jika memakai Brave, aktifkan "Use Google services for push messaging" di brave://settings/privacy.'
+      );
 
       const json = sub.toJSON();
-      const res = await fetch('/api/push/subscribe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          endpoint: json.endpoint,
-          keys: json.keys,
+      const res = await withTimeout(
+        fetch('/api/push/subscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            endpoint: json.endpoint,
+            keys: json.keys,
+          }),
         }),
-      });
+        PUSH_TIMEOUT_MS,
+        'Gagal menyimpan langganan push ke server dalam 10 detik.'
+      );
+
       if (!res.ok) {
-        showToast('error', 'Gagal mendaftarkan perangkat ke server.', toastId);
+        const errData = await res.json().catch(() => ({}));
+        const msg =
+          errData.error || 'Gagal mendaftarkan perangkat ke server.';
+        console.error('[PUSH_SERVER_ERROR]', res.status, errData);
+        setStatusError(msg);
+        showToast('error', msg, toastId);
         return;
       }
+
       setSubscribed(true);
       showToast('success', 'Notifikasi Web Push aktif di perangkat ini.', toastId);
-    } catch {
-      showToast('error', 'Gagal mengaktifkan Web Push.', toastId);
+    } catch (err) {
+      console.error('[PUSH_SUBSCRIBE_ERROR]', err);
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      let friendlyMsg = rawMsg;
+
+      if (
+        rawMsg.toLowerCase().includes('push service error') ||
+        rawMsg.toLowerCase().includes('registration failed')
+      ) {
+        friendlyMsg =
+          'Layanan push browser gagal dihubungi. Jika memakai Brave, aktifkan "Use Google services for push messaging" di brave://settings/privacy. Jika memakai Chrome/Edge, pastikan koneksi internet aktif.';
+      }
+
+      setStatusError(friendlyMsg);
+      showToast('error', friendlyMsg, toastId);
     } finally {
       setBusy(false);
     }
@@ -106,10 +211,16 @@ export function PushNotificationSetup() {
 
   async function handleDisablePush() {
     if (busy) return;
+    setStatusError('');
     setBusy(true);
     const toastId = showToast('loading', 'Menonaktifkan notifikasi push...');
+
     try {
-      const reg = await navigator.serviceWorker.ready;
+      const reg = await withTimeout(
+        ensureServiceWorkerRegistered(),
+        PUSH_TIMEOUT_MS,
+        'Service Worker tidak merespons dalam 10 detik.'
+      );
       const sub = await reg.pushManager.getSubscription();
       if (sub) {
         await fetch('/api/push/subscribe', {
@@ -121,8 +232,12 @@ export function PushNotificationSetup() {
       }
       setSubscribed(false);
       showToast('success', 'Notifikasi Web Push dinonaktifkan.', toastId);
-    } catch {
-      showToast('error', 'Gagal menonaktifkan Web Push.', toastId);
+    } catch (err) {
+      console.error('[PUSH_UNSUBSCRIBE_ERROR]', err);
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menonaktifkan Web Push.';
+      setStatusError(msg);
+      showToast('error', msg, toastId);
     } finally {
       setBusy(false);
     }
@@ -155,17 +270,53 @@ export function PushNotificationSetup() {
             {subscribed ? (
               <>
                 <BellOff className="h-4 w-4" />
-                <span>Nonaktifkan Push</span>
+                <span>{busy ? 'Memproses...' : 'Nonaktifkan Push'}</span>
               </>
             ) : (
               <>
                 <Bell className="h-4 w-4" />
-                <span>Aktifkan Push</span>
+                <span>{busy ? 'Mengaktifkan...' : 'Aktifkan Push'}</span>
               </>
             )}
           </button>
         )}
       </div>
+
+      {statusError && (
+        <div
+          role="alert"
+          className="rounded-[10px] border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+        >
+          {statusError}
+        </div>
+      )}
+
+      {/* Panduan membuka blokir jika izin notifikasi diblokir */}
+      {!isIosSafariBrowser && supported && permissionState === 'denied' && (
+        <div className="rounded-[10px] border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 space-y-2">
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+            <span>Izin Notifikasi Diblokir Browser</span>
+          </div>
+          <p className="text-xs leading-relaxed text-amber-900">
+            Untuk mengaktifkan kembali notifikasi di Chrome, Brave, atau Edge:
+          </p>
+          <ol className="list-decimal space-y-1 pl-5 text-xs text-amber-900">
+            <li>
+              Klik ikon <strong>Pengaturan / Gembok</strong> di sebelah kiri
+              alamat situs (address bar).
+            </li>
+            <li>
+              Cari menu <strong>Notifikasi (Notifications)</strong> lalu ubah
+              dari <em>Blokir</em> menjadi <strong>Izinkan (Allow)</strong>.
+            </li>
+            <li>
+              Muat ulang halaman ini, lalu klik tombol{' '}
+              <strong>Aktifkan Push</strong> kembali.
+            </li>
+          </ol>
+        </div>
+      )}
 
       {/* Panduan wajib iOS 16.4+ sebelum meminta izin notifikasi */}
       {isIosSafariBrowser && (
@@ -200,7 +351,8 @@ export function PushNotificationSetup() {
 
       {!isIosSafariBrowser && !supported && (
         <p className="text-xs text-[#6B7280]">
-          Browser ini belum mendukung Web Push atau Service Worker belum aktif.
+          Browser ini belum mendukung Web Push atau Service Worker tidak
+          tersedia (pastikan memakai HTTPS atau localhost).
         </p>
       )}
     </div>
