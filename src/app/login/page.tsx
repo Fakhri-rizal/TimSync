@@ -4,6 +4,7 @@ import React, { Suspense, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Eye, EyeOff, Loader2, Lock, Users, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { useToast } from '@/components/ToastProvider';
+import { broadcastAuthEvent } from '@/lib/session-sync';
 
 function LoginForm() {
   const router = useRouter();
@@ -22,7 +23,9 @@ function LoginForm() {
   const [errorMsg, setErrorMsg] = useState(
     urlError === 'akun_nonaktif'
       ? 'Sesi diakhiri karena akun atau tim Anda tidak aktif.'
-      : ''
+      : urlError === 'sesi_habis'
+        ? 'Sesi Anda berakhir otomatis karena tidak ada aktivitas selama 30 menit.'
+        : ''
   );
 
   async function handleSubmit(e: React.FormEvent) {
@@ -56,6 +59,13 @@ function LoginForm() {
       }
 
       setRedirecting(true);
+      if (data.userId) {
+        broadcastAuthEvent({
+          type: 'USER_CHANGED',
+          userId: data.userId,
+          ts: Date.now(),
+        });
+      }
       if (data.mustChangePassword) {
         const msg =
           'Login berhasil! Mengalihkan ke halaman wajib ganti password...';

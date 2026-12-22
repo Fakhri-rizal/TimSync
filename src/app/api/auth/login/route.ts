@@ -224,11 +224,22 @@ export async function POST(request: Request) {
       });
     });
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       ok: true,
+      userId: profile.id,
       mustChangePassword: profile.must_change_password,
       role: profile.role,
     });
+
+    response.cookies.set('timsync_last_active', String(Date.now()), {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      path: '/',
+      maxAge: 60 * 60 * 24,
+    });
+
+    return response;
   } catch (err) {
     console.error('[LOGIN_ERROR]', err);
     return NextResponse.json(

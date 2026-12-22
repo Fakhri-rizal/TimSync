@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard,
   ClipboardList,
@@ -15,6 +15,9 @@ import {
 } from 'lucide-react';
 import { ROLE_LABELS, type Profile } from '@/types/database';
 import { useToast } from '@/components/ToastProvider';
+import { SessionGuard } from '@/components/SessionGuard';
+import { createClient as createBrowserSupabase } from '@/lib/supabase/client';
+import { broadcastAuthEvent } from '@/lib/session-sync';
 
 interface AppShellProps {
   profile: Profile;
@@ -23,7 +26,6 @@ interface AppShellProps {
 
 export function AppShell({ profile, children }: AppShellProps) {
   const pathname = usePathname();
-  const router = useRouter();
   const { showToast } = useToast();
   const [loggingOut, setLoggingOut] = useState(false);
   const [navigatingTo, setNavigatingTo] = useState<string | null>(null);
@@ -81,19 +83,21 @@ export function AppShell({ profile, children }: AppShellProps) {
     setLoggingOut(true);
     const toastId = showToast('loading', 'Mengakhiri sesi...');
     try {
+      const supabase = createBrowserSupabase();
+      await supabase.removeAllChannels();
       await fetch('/api/auth/logout', { method: 'POST' });
+      broadcastAuthEvent({ type: 'LOGOUT', ts: Date.now() });
       showToast('success', 'Anda telah keluar dari TimSync.', toastId);
-      router.push('/login');
-      router.refresh();
+      window.location.replace('/login');
     } catch {
       showToast('error', 'Gagal keluar dari sesi.', toastId);
-    } finally {
       setLoggingOut(false);
     }
   }
 
   return (
     <div className="min-h-screen bg-[#FAFAF8] text-[#1F2933] md:flex">
+      <SessionGuard currentUserId={profile.id} />
       {/* Sidebar Desktop */}
       <aside className="hidden md:flex md:w-64 md:shrink-0 md:flex-col md:border-r md:border-[#E5E7EB] md:bg-white">
         <div className="border-b border-[#E5E7EB] px-6 py-5">

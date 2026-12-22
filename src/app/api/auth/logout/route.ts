@@ -24,7 +24,13 @@ export async function POST() {
       });
     }
 
-    return NextResponse.json({ ok: true });
+    const response = NextResponse.json({ ok: true });
+    response.cookies.delete('timsync_last_active');
+    response.headers.set(
+      'Cache-Control',
+      'no-store, no-cache, must-revalidate, private'
+    );
+    return response;
   } catch (err) {
     console.error('[LOGOUT_ERROR]', err);
     return NextResponse.json(
