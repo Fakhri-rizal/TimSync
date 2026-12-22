@@ -8,6 +8,8 @@ import {
   PlusSquare,
   Smartphone,
   AlertTriangle,
+  Send,
+  ChevronDown,
 } from 'lucide-react';
 import { useToast } from '@/components/ToastProvider';
 
@@ -59,6 +61,8 @@ export function PushNotificationSetup() {
     useState<NotificationPermission>('default');
   const [subscribed, setSubscribed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [testingPush, setTestingPush] = useState(false);
+  const [showAndroidGuide, setShowAndroidGuide] = useState(false);
   const [statusError, setStatusError] = useState('');
 
   useEffect(() => {
@@ -243,6 +247,39 @@ export function PushNotificationSetup() {
     }
   }
 
+  async function handleTestPush() {
+    if (testingPush) return;
+    setStatusError('');
+    setTestingPush(true);
+    const toastId = showToast('loading', 'Menjadwalkan tes notifikasi...');
+    try {
+      const res = await withTimeout(
+        fetch('/api/push/test', { method: 'POST' }),
+        PUSH_TIMEOUT_MS,
+        'Permintaan tes notifikasi melebihi batas waktu 10 detik.'
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = data.error || 'Gagal menjadwalkan tes notifikasi.';
+        setStatusError(msg);
+        showToast('error', msg, toastId);
+        return;
+      }
+      showToast(
+        'success',
+        'Tes notifikasi akan dikirim dalam 15 detik. Anda bisa menutup aplikasi sekarang.',
+        toastId
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal terhubung ke server.';
+      setStatusError(msg);
+      showToast('error', msg, toastId);
+    } finally {
+      setTestingPush(false);
+    }
+  }
+
   return (
     <div className="rounded-[10px] border border-[#E5E7EB] bg-white p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -257,28 +294,41 @@ export function PushNotificationSetup() {
         </div>
 
         {!isIosSafariBrowser && supported && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={subscribed ? handleDisablePush : handleEnablePush}
-            className={`flex min-h-[44px] items-center gap-2 rounded-[10px] px-4 text-sm font-semibold transition disabled:opacity-50 ${
-              subscribed
-                ? 'border border-[#E5E7EB] bg-white text-[#1F2933] hover:bg-gray-50'
-                : 'bg-[#1E3A5F] text-white hover:bg-[#162C49]'
-            }`}
-          >
-            {subscribed ? (
-              <>
-                <BellOff className="h-4 w-4" />
-                <span>{busy ? 'Memproses...' : 'Nonaktifkan Push'}</span>
-              </>
-            ) : (
-              <>
-                <Bell className="h-4 w-4" />
-                <span>{busy ? 'Mengaktifkan...' : 'Aktifkan Push'}</span>
-              </>
+          <div className="flex flex-wrap items-center gap-2">
+            {subscribed && (
+              <button
+                type="button"
+                disabled={testingPush || busy}
+                onClick={handleTestPush}
+                className="flex min-h-[44px] items-center gap-2 rounded-[10px] border border-[#1E3A5F] bg-white px-4 text-sm font-semibold text-[#1E3A5F] transition hover:bg-[#FAFAF8] disabled:opacity-50"
+              >
+                <Send className="h-4 w-4" />
+                <span>{testingPush ? 'Menjadwalkan...' : 'Tes Notifikasi'}</span>
+              </button>
             )}
-          </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={subscribed ? handleDisablePush : handleEnablePush}
+              className={`flex min-h-[44px] items-center gap-2 rounded-[10px] px-4 text-sm font-semibold transition disabled:opacity-50 ${
+                subscribed
+                  ? 'border border-[#E5E7EB] bg-white text-[#1F2933] hover:bg-gray-50'
+                  : 'bg-[#1E3A5F] text-white hover:bg-[#162C49]'
+              }`}
+            >
+              {subscribed ? (
+                <>
+                  <BellOff className="h-4 w-4" />
+                  <span>{busy ? 'Memproses...' : 'Nonaktifkan Push'}</span>
+                </>
+              ) : (
+                <>
+                  <Bell className="h-4 w-4" />
+                  <span>{busy ? 'Mengaktifkan...' : 'Aktifkan Push'}</span>
+                </>
+              )}
+            </button>
+          </div>
         )}
       </div>
 
@@ -355,6 +405,41 @@ export function PushNotificationSetup() {
           tersedia (pastikan memakai HTTPS atau localhost).
         </p>
       )}
+
+      {/* Panduan opsional jika notifikasi terlambat di Android */}
+      <div className="border-t border-[#E5E7EB] pt-3">
+        <button
+          type="button"
+          onClick={() => setShowAndroidGuide((prev) => !prev)}
+          className="flex min-h-[44px] items-center gap-1.5 text-xs font-medium text-[#1E3A5F] hover:underline"
+        >
+          <span>Notifikasi terlambat di Android?</span>
+          <ChevronDown
+            className={`h-4 w-4 transition-transform ${showAndroidGuide ? 'rotate-180' : ''}`}
+          />
+        </button>
+
+        {showAndroidGuide && (
+          <div className="mt-2 rounded-[10px] border border-[#E5E7EB] bg-[#FAFAF8] p-4 text-xs leading-relaxed text-[#4B5563] space-y-1.5">
+            <p className="font-semibold text-[#1F2933]">
+              Pengaturan Baterai & Autostart Android:
+            </p>
+            <ol className="list-decimal space-y-1 pl-4">
+              <li>
+                Buka <strong>Setelan HP -&gt; Aplikasi -&gt; Chrome / TimSync -&gt; Baterai</strong>, lalu pilih{' '}
+                <strong>Tidak dibatasi (Unrestricted)</strong> agar sistem tidak menidurkan proses latar belakang.
+              </li>
+              <li>
+                Pada HP Xiaomi, Oppo, Vivo, atau Realme: aktifkan juga izin{' '}
+                <strong>Mulai Otomatis (Autostart)</strong> untuk browser/aplikasi TimSync.
+              </li>
+              <li>
+                Gunakan tombol <strong>Tes Notifikasi</strong> di atas, lalu tutup aplikasi dan tunggu 15 detik untuk memastikan notifikasi masuk.
+              </li>
+            </ol>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

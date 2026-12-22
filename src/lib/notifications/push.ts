@@ -80,23 +80,34 @@ export async function sendWebPushToUsers(
 
   await Promise.all(
     subs.map(async (sub) => {
+      const sentAt = new Date().toISOString();
       try {
-        await webpush.sendNotification(
+        const result = await webpush.sendNotification(
           {
             endpoint: sub.endpoint,
             keys: { p256dh: sub.p256dh, auth: sub.auth },
           },
-          serialized
+          serialized,
+          {
+            TTL: 86400,
+            urgency: 'high',
+          }
         );
+        console.info('[WEB_PUSH_SENT]', {
+          sentAt,
+          statusCode: result.statusCode,
+        });
       } catch (err: unknown) {
         const statusCode =
           typeof err === 'object' && err !== null && 'statusCode' in err
             ? Number((err as { statusCode: unknown }).statusCode)
             : 0;
+        console.error('[WEB_PUSH_ERROR]', {
+          sentAt,
+          statusCode,
+        });
         if (statusCode === 404 || statusCode === 410) {
           await admin.from('push_subscriptions').delete().eq('id', sub.id);
-        } else {
-          console.error('[WEB_PUSH_ERROR]', statusCode, err);
         }
       }
     })
