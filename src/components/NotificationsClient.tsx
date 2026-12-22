@@ -7,6 +7,7 @@ import type { AppNotification, NotificationType } from '@/types/database';
 import { createClient as createBrowserSupabase } from '@/lib/supabase/client';
 import { useToast } from '@/components/ToastProvider';
 import { PushNotificationSetup } from '@/components/PushNotificationSetup';
+import { PwaInstallGuide } from '@/components/PwaInstallGuide';
 
 interface NotificationsClientProps {
   userId: string;
@@ -122,6 +123,7 @@ export function NotificationsClient({
       </div>
 
       <PushNotificationSetup />
+      <PwaInstallGuide />
 
       {items.length === 0 ? (
         <div className="rounded-[10px] border border-dashed border-[#E5E7EB] bg-white p-10 text-center text-sm text-[#6B7280]">

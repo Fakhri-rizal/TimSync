@@ -19,6 +19,13 @@ function ensureVapidConfigured(): boolean {
     return false;
   }
 
+  if (!subject.startsWith('mailto:') && !subject.startsWith('https://')) {
+    console.error(
+      '[VAPID_CONFIG_ERROR] VAPID_SUBJECT harus diawali mailto: atau https://'
+    );
+    return false;
+  }
+
   if (!vapidConfigured) {
     webpush.setVapidDetails(subject, publicKey, privateKey);
     vapidConfigured = true;

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Save, KeyRound } from 'lucide-react';
 import { ROLE_LABELS, type Profile } from '@/types/database';
 import { useToast } from '@/components/ToastProvider';
+import { PwaInstallGuide } from '@/components/PwaInstallGuide';
 
 interface ProfileClientProps {
   initialProfile: Profile;
@@ -283,6 +284,8 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
           </div>
         </form>
       </div>
+
+      <PwaInstallGuide />
     </div>
   );
 }

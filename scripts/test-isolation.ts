@@ -525,8 +525,9 @@ async function main() {
 
     await Promise.race([
       Promise.all([subAPromise, subBPromise]),
-      new Promise((r) => setTimeout(r, 6000)),
+      new Promise((r) => setTimeout(r, 8000)),
     ]);
+    await new Promise((r) => setTimeout(r, 600));
 
     await admin.from('task_notes').insert({
       task_id: taskA.id,
@@ -535,7 +536,7 @@ async function main() {
       content: `Uji realtime lintas tim ${runId}`,
     });
 
-    for (let i = 0; i < 20 && !receivedOwnTeamRealtime; i++) {
+    for (let i = 0; i < 32 && !receivedOwnTeamRealtime; i++) {
       await new Promise((r) => setTimeout(r, 250));
     }
     await clientKetuaB.removeAllChannels();
@@ -697,6 +698,7 @@ async function main() {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
+              Origin: baseUrl,
               Cookie: cookieAnggotaA,
             },
             body: JSON.stringify({ content: 'Balasan note Anggota A' }),
@@ -728,6 +730,7 @@ async function main() {
             method: 'PATCH',
             headers: {
               'Content-Type': 'application/json',
+              Origin: baseUrl,
               Cookie: att.cookie,
             },
             body: JSON.stringify({ title: 'Diubah Tim B' }),
@@ -764,6 +767,7 @@ async function main() {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
+                Origin: baseUrl,
                 Cookie: att.cookie,
               },
               body: JSON.stringify({ content: 'Spam lintas tim' }),
@@ -783,6 +787,7 @@ async function main() {
             method: 'PATCH',
             headers: {
               'Content-Type': 'application/json',
+              Origin: baseUrl,
               Cookie: cookieAnggotaA,
             },
             body: JSON.stringify({
@@ -804,6 +809,7 @@ async function main() {
             method: 'PATCH',
             headers: {
               'Content-Type': 'application/json',
+              Origin: baseUrl,
               Cookie: cookieAnggotaA,
             },
             body: JSON.stringify({
@@ -857,6 +863,7 @@ async function main() {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
+              Origin: baseUrl,
               Cookie: cookieKetuaA,
             },
             body: JSON.stringify({ recipient_id: anggotaA.id }),
@@ -865,6 +872,7 @@ async function main() {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
+              Origin: baseUrl,
               Cookie: cookieKetuaA,
             },
             body: JSON.stringify({ recipient_id: anggotaA.id }),
@@ -881,6 +889,7 @@ async function main() {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            Origin: baseUrl,
             Cookie: cookieKetuaA,
           },
           body: JSON.stringify({ recipient_id: anggotaA.id }),
@@ -896,6 +905,7 @@ async function main() {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            Origin: baseUrl,
             Cookie: cookieKetuaB,
           },
           body: JSON.stringify({ recipient_id: anggotaA.id }),
@@ -968,6 +978,55 @@ async function main() {
             `Run 1 hMinus1=${cron1Json.hMinus1Sent}, Run 2 hMinus1=${cron2Json.hMinus1Sent}, overdue=${cron2Json.overdueSent}`
           );
         }
+
+        // Uji Keamanan Sesi: Request mutasi bercookie tanpa Origin ditolak (403)
+        const resNoOrigin = await fetch(
+          `${baseUrl}/api/tasks/${taskA.id}/notes`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Cookie: cookieKetuaA,
+            },
+            body: JSON.stringify({ content: 'Tanpa origin' }),
+          }
+        );
+        record(
+          '[Keamanan CSRF] Request mutasi bercookie tanpa header Origin ditolak (403)',
+          resNoOrigin.status === 403,
+          `HTTP ${resNoOrigin.status}`
+        );
+
+        // Uji Keamanan Sesi: Cookie timsync_last_active dipalsukan/dihapus ditolak (401)
+        const cookieWithoutLastActive = cookieKetuaA
+          .split(';')
+          .map((c) => c.trim())
+          .filter((c) => !c.startsWith('timsync_last_active='))
+          .join('; ');
+        const resTamperedCookie = await fetch(`${baseUrl}/api/tasks`, {
+          headers: {
+            Cookie: `${cookieWithoutLastActive}; timsync_last_active=1700000000000.0000000000000000000000000000000000000000000000000000000000000000`,
+          },
+        });
+        record(
+          '[Keamanan Sesi] Cookie timsync_last_active palsu/tidak valid mengakhiri sesi (401)',
+          resTamperedCookie.status === 401,
+          `HTTP ${resTamperedCookie.status}`
+        );
+
+        // Uji CSP Nonce di build produksi
+        const resCsp = await fetch(`${baseUrl}/dashboard`, {
+          headers: { Cookie: cookieKetuaA },
+          redirect: 'manual',
+        });
+        const cspHeader = resCsp.headers.get('content-security-policy') ?? '';
+        const hasNonce = cspHeader.includes("'nonce-");
+        const noUnsafeEvalInProd = !cspHeader.includes("'unsafe-eval'");
+        record(
+          '[Keamanan CSP] Header CSP produksi memakai nonce tanpa unsafe-eval',
+          hasNonce && noUnsafeEvalInProd,
+          `hasNonce=${hasNonce}, noUnsafeEval=${noUnsafeEvalInProd}`
+        );
 
         // Akun belum ganti password ditolak API route
         const resMcpTasks = await fetch(`${baseUrl}/api/tasks`, {

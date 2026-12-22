@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { recordAuditLog } from '@/lib/audit';
+import { LAST_ACTIVE_COOKIE, signLastActiveCookie } from '@/lib/session-cookie';
 
 const loginSchema = z.object({
   mode: z.enum(['team', 'management']),
@@ -231,7 +232,8 @@ export async function POST(request: Request) {
       role: profile.role,
     });
 
-    response.cookies.set('timsync_last_active', String(Date.now()), {
+    const signedLastActive = await signLastActiveCookie(Date.now());
+    response.cookies.set(LAST_ACTIVE_COOKIE, signedLastActive, {
       httpOnly: true,
       sameSite: 'lax',
       secure: process.env.NODE_ENV === 'production',

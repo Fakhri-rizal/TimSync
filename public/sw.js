@@ -1,10 +1,22 @@
-// TimSync Service Worker — Menangani Web Push Notification
+// TimSync Service Worker
+// Keamanan: Tidak menyimpan cache halaman terautentikasi maupun data API.
+// Hanya menangani Web Push Notification dan aktivasi PWA.
+
 self.addEventListener('install', () => {
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    (async () => {
+      // Bersihkan cache lama bila ada agar data sesi lama tidak pernah tersimpan
+      if ('caches' in self) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((key) => caches.delete(key)));
+      }
+      await self.clients.claim();
+    })()
+  );
 });
 
 self.addEventListener('push', (event) => {
@@ -30,6 +42,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
       data: { url: payload.url },
     })
   );
