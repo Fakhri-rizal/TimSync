@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getCurrentUserProfile } from '@/lib/auth';
-import { getScopedTasks } from '@/lib/tasks';
+import { getScopedTaskById, getScopedTasks } from '@/lib/tasks';
 import { recordAuditLog } from '@/lib/audit';
 
 const createTaskSchema = z.object({
@@ -127,7 +127,7 @@ export async function POST(request: Request) {
       );
     }
 
-    await recordAuditLog({
+    void recordAuditLog({
       actorId: profile.id,
       actorUsername: profile.username,
       actorRole: profile.role,
@@ -144,8 +144,7 @@ export async function POST(request: Request) {
       },
     });
 
-    const tasks = await getScopedTasks(profile);
-    const createdFull = tasks.find((t) => t.id === task.id) ?? task;
+    const createdFull = (await getScopedTaskById(profile, task.id)) ?? task;
     return NextResponse.json({ task: createdFull }, { status: 201 });
   } catch (err) {
     console.error('[TASKS_POST_ERROR]', err);

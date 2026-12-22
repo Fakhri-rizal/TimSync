@@ -30,6 +30,7 @@ import {
   StatusBadge,
 } from '@/components/TaskBadges';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { useToast } from '@/components/ToastProvider';
 
 interface TaskDetailClientProps {
   role: UserRole;
@@ -49,6 +50,7 @@ export function TaskDetailClient({
   initialTask,
 }: TaskDetailClientProps) {
   const router = useRouter();
+  const { showToast } = useToast();
   const [task, setTask] = useState<Task>(initialTask);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -87,9 +89,11 @@ export function TaskDetailClient({
   const [returnNote, setReturnNote] = useState('');
 
   async function mutateAssignee(payload: Record<string, unknown>, okText: string) {
+    if (busy) return false;
     setErrorMsg('');
     setSuccessMsg('');
     setBusy(true);
+    const toastId = showToast('loading', 'Memproses perubahan tugas...');
     try {
       const res = await fetch(`/api/tasks/${task.id}/assignee`, {
         method: 'PATCH',
@@ -98,14 +102,19 @@ export function TaskDetailClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        setErrorMsg(data.error || 'Gagal memperbarui tugas.');
+        const msg = data.error || 'Gagal memperbarui tugas.';
+        setErrorMsg(msg);
+        showToast('error', msg, toastId);
         return false;
       }
       setTask(data.task);
       setSuccessMsg(okText);
+      showToast('success', okText, toastId);
       return true;
     } catch {
-      setErrorMsg('Gagal terhubung ke server.');
+      const msg = 'Gagal terhubung ke server.';
+      setErrorMsg(msg);
+      showToast('error', msg, toastId);
       return false;
     } finally {
       setBusy(false);
@@ -114,9 +123,11 @@ export function TaskDetailClient({
 
   async function handleSaveEdit(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setErrorMsg('');
     setSuccessMsg('');
     setBusy(true);
+    const toastId = showToast('loading', 'Menyimpan perubahan tugas...');
     try {
       const res = await fetch(`/api/tasks/${task.id}`, {
         method: 'PATCH',
@@ -130,33 +141,45 @@ export function TaskDetailClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        setErrorMsg(data.error || 'Gagal mengubah tugas.');
+        const msg = data.error || 'Gagal mengubah tugas.';
+        setErrorMsg(msg);
+        showToast('error', msg, toastId);
         return;
       }
       setTask(data.task);
       setEditing(false);
       setSuccessMsg('Detail tugas berhasil diperbarui.');
+      showToast('success', 'Detail tugas berhasil diperbarui.', toastId);
     } catch {
-      setErrorMsg('Gagal terhubung ke server.');
+      const msg = 'Gagal terhubung ke server.';
+      setErrorMsg(msg);
+      showToast('error', msg, toastId);
     } finally {
       setBusy(false);
     }
   }
 
   async function handleDeleteTask() {
+    if (busy) return;
     setBusy(true);
+    const toastId = showToast('loading', 'Menghapus tugas...');
     try {
       const res = await fetch(`/api/tasks/${task.id}`, { method: 'DELETE' });
       if (!res.ok) {
         const data = await res.json();
-        setErrorMsg(data.error || 'Gagal menghapus tugas.');
+        const msg = data.error || 'Gagal menghapus tugas.';
+        setErrorMsg(msg);
+        showToast('error', msg, toastId);
         setShowDeleteConfirm(false);
         return;
       }
+      showToast('success', 'Tugas berhasil dihapus.', toastId);
       router.push('/tugas');
       router.refresh();
     } catch {
-      setErrorMsg('Gagal terhubung ke server.');
+      const msg = 'Gagal terhubung ke server.';
+      setErrorMsg(msg);
+      showToast('error', msg, toastId);
     } finally {
       setBusy(false);
     }
@@ -164,10 +187,11 @@ export function TaskDetailClient({
 
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || uploadingFile) return;
     setErrorMsg('');
     setSuccessMsg('');
     setUploadingFile(true);
+    const toastId = showToast('loading', 'Mengunggah file bukti...');
 
     try {
       const formData = new FormData();
@@ -178,13 +202,18 @@ export function TaskDetailClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        setErrorMsg(data.error || 'Gagal mengunggah bukti.');
+        const msg = data.error || 'Gagal mengunggah bukti.';
+        setErrorMsg(msg);
+        showToast('error', msg, toastId);
         return;
       }
       setTask(data.task);
       setSuccessMsg('File bukti berhasil diunggah.');
+      showToast('success', 'File bukti berhasil diunggah.', toastId);
     } catch {
-      setErrorMsg('Gagal terhubung ke server.');
+      const msg = 'Gagal terhubung ke server.';
+      setErrorMsg(msg);
+      showToast('error', msg, toastId);
     } finally {
       setUploadingFile(false);
       e.target.value = '';

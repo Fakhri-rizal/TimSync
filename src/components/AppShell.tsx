@@ -13,6 +13,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { ROLE_LABELS, type Profile } from '@/types/database';
+import { useToast } from '@/components/ToastProvider';
 
 interface AppShellProps {
   profile: Profile;
@@ -22,6 +23,7 @@ interface AppShellProps {
 export function AppShell({ profile, children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const { showToast } = useToast();
   const [loggingOut, setLoggingOut] = useState(false);
   const [navigatingTo, setNavigatingTo] = useState<string | null>(null);
 
@@ -68,11 +70,16 @@ export function AppShell({ profile, children }: AppShellProps) {
   ].filter((item) => item.visible);
 
   async function handleLogout() {
+    if (loggingOut) return;
     setLoggingOut(true);
+    const toastId = showToast('loading', 'Mengakhiri sesi...');
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
+      showToast('success', 'Anda telah keluar dari TimSync.', toastId);
       router.push('/login');
       router.refresh();
+    } catch {
+      showToast('error', 'Gagal keluar dari sesi.', toastId);
     } finally {
       setLoggingOut(false);
     }

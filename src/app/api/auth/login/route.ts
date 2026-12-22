@@ -201,12 +201,17 @@ export async function POST(request: Request) {
       );
     }
 
-    await admin
-      .from('profiles')
-      .update({ failed_login_attempts: 0, locked_until: null })
-      .eq('id', profile.id);
+    if (
+      (profile.failed_login_attempts ?? 0) > 0 ||
+      profile.locked_until !== null
+    ) {
+      await admin
+        .from('profiles')
+        .update({ failed_login_attempts: 0, locked_until: null })
+        .eq('id', profile.id);
+    }
 
-    await recordAuditLog({
+    void recordAuditLog({
       actorId: profile.id,
       actorUsername: profile.username,
       actorRole: profile.role,

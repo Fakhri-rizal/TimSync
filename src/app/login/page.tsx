@@ -3,10 +3,12 @@
 import React, { Suspense, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Eye, EyeOff, Loader2, Lock, Users, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import { useToast } from '@/components/ToastProvider';
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { showToast } = useToast();
   const urlError = searchParams.get('error');
 
   const [mode, setMode] = useState<'team' | 'management'>('team');
@@ -25,9 +27,11 @@ function LoginForm() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (loading || redirecting) return;
     setErrorMsg('');
     setStatusMsg('Sedang memeriksa akun dan menyambungkan sesi...');
     setLoading(true);
+    const toastId = showToast('loading', 'Memeriksa akun...');
 
     try {
       const res = await fetch('/api/auth/login', {
@@ -43,26 +47,33 @@ function LoginForm() {
 
       const data = await res.json();
       if (!res.ok) {
+        const msg = data.error || 'Gagal masuk. Periksa kembali data Anda.';
         setStatusMsg('');
-        setErrorMsg(data.error || 'Gagal masuk. Periksa kembali data Anda.');
+        setErrorMsg(msg);
+        showToast('error', msg, toastId);
         setLoading(false);
         return;
       }
 
       setRedirecting(true);
       if (data.mustChangePassword) {
-        setStatusMsg(
-          'Login berhasil! Mengalihkan ke halaman wajib ganti password...'
-        );
+        const msg =
+          'Login berhasil! Mengalihkan ke halaman wajib ganti password...';
+        setStatusMsg(msg);
+        showToast('success', msg, toastId);
         router.push('/ganti-password');
       } else {
-        setStatusMsg('Login berhasil! Mengalihkan ke dasbor...');
+        const msg = 'Login berhasil! Mengalihkan ke dasbor...';
+        setStatusMsg(msg);
+        showToast('success', msg, toastId);
         router.push('/dashboard?welcome=1');
       }
       router.refresh();
     } catch {
+      const msg = 'Tidak dapat terhubung ke server. Coba lagi.';
       setStatusMsg('');
-      setErrorMsg('Tidak dapat terhubung ke server. Coba lagi.');
+      setErrorMsg(msg);
+      showToast('error', msg, toastId);
       setLoading(false);
     }
   }

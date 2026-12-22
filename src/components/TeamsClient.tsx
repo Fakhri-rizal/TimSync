@@ -4,12 +4,14 @@ import React, { useState } from 'react';
 import { Copy, Check, Plus, Pencil, Power } from 'lucide-react';
 import type { Team } from '@/types/database';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { useToast } from '@/components/ToastProvider';
 
 interface TeamsClientProps {
   initialTeams: Team[];
 }
 
 export function TeamsClient({ initialTeams }: TeamsClientProps) {
+  const { showToast } = useToast();
   const [teams, setTeams] = useState<Team[]>(initialTeams);
   const [name, setName] = useState('');
   const [creating, setCreating] = useState(false);
@@ -26,9 +28,11 @@ export function TeamsClient({ initialTeams }: TeamsClientProps) {
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
+    if (creating) return;
     setErrorMsg('');
     setSuccessMsg('');
     setCreating(true);
+    const toastId = showToast('loading', 'Membuat tim baru...');
 
     try {
       const res = await fetch('/api/teams', {
@@ -38,25 +42,31 @@ export function TeamsClient({ initialTeams }: TeamsClientProps) {
       });
       const data = await res.json();
       if (!res.ok) {
-        setErrorMsg(data.error || 'Gagal membuat tim.');
+        const msg = data.error || 'Gagal membuat tim.';
+        setErrorMsg(msg);
+        showToast('error', msg, toastId);
         return;
       }
       setTeams((prev) => [data.team, ...prev]);
       setName('');
-      setSuccessMsg(
-        `Tim "${data.team.name}" berhasil dibuat dengan kode ${data.team.code}.`
-      );
+      const okText = `Tim "${data.team.name}" berhasil dibuat dengan kode ${data.team.code}.`;
+      setSuccessMsg(okText);
+      showToast('success', okText, toastId);
     } catch {
-      setErrorMsg('Gagal terhubung ke server.');
+      const msg = 'Gagal terhubung ke server.';
+      setErrorMsg(msg);
+      showToast('error', msg, toastId);
     } finally {
       setCreating(false);
     }
   }
 
   async function handleSaveEdit(teamId: string) {
+    if (savingEdit) return;
     setErrorMsg('');
     setSuccessMsg('');
     setSavingEdit(true);
+    const toastId = showToast('loading', 'Menyimpan nama tim...');
     try {
       const res = await fetch(`/api/teams/${teamId}`, {
         method: 'PATCH',
@@ -65,24 +75,30 @@ export function TeamsClient({ initialTeams }: TeamsClientProps) {
       });
       const data = await res.json();
       if (!res.ok) {
-        setErrorMsg(data.error || 'Gagal mengubah nama tim.');
+        const msg = data.error || 'Gagal mengubah nama tim.';
+        setErrorMsg(msg);
+        showToast('error', msg, toastId);
         return;
       }
       setTeams((prev) => prev.map((t) => (t.id === teamId ? data.team : t)));
       setEditingId(null);
       setSuccessMsg('Nama tim berhasil diperbarui.');
+      showToast('success', 'Nama tim berhasil diperbarui.', toastId);
     } catch {
-      setErrorMsg('Gagal terhubung ke server.');
+      const msg = 'Gagal terhubung ke server.';
+      setErrorMsg(msg);
+      showToast('error', msg, toastId);
     } finally {
       setSavingEdit(false);
     }
   }
 
   async function handleToggleActive() {
-    if (!confirmTarget) return;
+    if (!confirmTarget || toggling) return;
     setErrorMsg('');
     setSuccessMsg('');
     setToggling(true);
+    const toastId = showToast('loading', 'Memperbarui status tim...');
 
     try {
       const nextActive = !confirmTarget.is_active;
@@ -93,18 +109,22 @@ export function TeamsClient({ initialTeams }: TeamsClientProps) {
       });
       const data = await res.json();
       if (!res.ok) {
-        setErrorMsg(data.error || 'Gagal mengubah status tim.');
+        const msg = data.error || 'Gagal mengubah status tim.';
+        setErrorMsg(msg);
+        showToast('error', msg, toastId);
         return;
       }
       setTeams((prev) =>
         prev.map((t) => (t.id === confirmTarget.id ? data.team : t))
       );
-      setSuccessMsg(
-        `Tim "${confirmTarget.name}" berhasil ${nextActive ? 'diaktifkan' : 'dinonaktifkan'}.`
-      );
+      const okText = `Tim "${confirmTarget.name}" berhasil ${nextActive ? 'diaktifkan' : 'dinonaktifkan'}.`;
+      setSuccessMsg(okText);
+      showToast('success', okText, toastId);
       setConfirmTarget(null);
     } catch {
-      setErrorMsg('Gagal terhubung ke server.');
+      const msg = 'Gagal terhubung ke server.';
+      setErrorMsg(msg);
+      showToast('error', msg, toastId);
     } finally {
       setToggling(false);
     }
@@ -113,6 +133,7 @@ export function TeamsClient({ initialTeams }: TeamsClientProps) {
   async function copyCode(team: Team) {
     await navigator.clipboard.writeText(team.code);
     setCopiedId(team.id);
+    showToast('success', `Kode tim ${team.code} disalin ke papan klip.`);
     setTimeout(() => setCopiedId(null), 2000);
   }
 

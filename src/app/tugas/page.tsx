@@ -11,26 +11,29 @@ export default async function TasksPage() {
   if (!profile) redirect('/login');
   if (profile.role === 'admin') redirect('/dashboard');
 
-  const tasks = await getScopedTasks(profile);
   const admin = createAdminClient();
-  let teamMembers: Pick<Profile, 'id' | 'username' | 'full_name'>[] = [];
 
-  if (profile.role === 'ketua' && profile.team_id) {
-    const { data } = await admin
-      .from('profiles')
-      .select('id, username, full_name')
-      .eq('team_id', profile.team_id)
-      .eq('role', 'anggota')
-      .eq('is_active', true)
-      .order('full_name', { ascending: true });
-    teamMembers = data ?? [];
-  } else if (profile.role === 'manpro') {
-    const { data: teams } = await admin
-      .from('teams')
-      .select('id')
-      .eq('created_by', profile.id);
-    const teamIds = (teams ?? []).map((t) => t.id);
-    if (teamIds.length > 0) {
+  async function loadTeamMembers(): Promise<
+    Pick<Profile, 'id' | 'username' | 'full_name'>[]
+  > {
+    if (!profile) return [];
+    if (profile.role === 'ketua' && profile.team_id) {
+      const { data } = await admin
+        .from('profiles')
+        .select('id, username, full_name')
+        .eq('team_id', profile.team_id)
+        .eq('role', 'anggota')
+        .eq('is_active', true)
+        .order('full_name', { ascending: true });
+      return data ?? [];
+    }
+    if (profile.role === 'manpro') {
+      const { data: teams } = await admin
+        .from('teams')
+        .select('id')
+        .eq('created_by', profile.id);
+      const teamIds = (teams ?? []).map((t) => t.id);
+      if (teamIds.length === 0) return [];
       const { data } = await admin
         .from('profiles')
         .select('id, username, full_name')
@@ -38,9 +41,15 @@ export default async function TasksPage() {
         .eq('role', 'anggota')
         .eq('is_active', true)
         .order('full_name', { ascending: true });
-      teamMembers = data ?? [];
+      return data ?? [];
     }
+    return [];
   }
+
+  const [tasks, teamMembers] = await Promise.all([
+    getScopedTasks(profile),
+    loadTeamMembers(),
+  ]);
 
   return (
     <AppShell profile={profile}>

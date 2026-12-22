@@ -26,6 +26,7 @@ import {
   PriorityBadge,
   StatusBadge,
 } from '@/components/TaskBadges';
+import { useToast } from '@/components/ToastProvider';
 
 interface TasksClientProps {
   role: UserRole;
@@ -61,6 +62,7 @@ export function TasksClient({
   initialTasks,
   teamMembers,
 }: TasksClientProps) {
+  const { showToast } = useToast();
   const [tasks, setTasks] = useState<Task[]>(initialTasks);
   const [viewMode, setViewMode] = useState<'board' | 'list'>('board');
   const [statusFilter, setStatusFilter] = useState<string>('semua');
@@ -152,9 +154,11 @@ export function TasksClient({
 
   async function handleCreateTask(e: React.FormEvent) {
     e.preventDefault();
+    if (creating) return;
     setErrorMsg('');
     setSuccessMsg('');
     setCreating(true);
+    const toastId = showToast('loading', 'Menyimpan tugas baru...');
 
     try {
       const res = await fetch('/api/tasks', {
@@ -171,7 +175,9 @@ export function TasksClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        setErrorMsg(data.error || 'Gagal membuat tugas.');
+        const msg = data.error || 'Gagal membuat tugas.';
+        setErrorMsg(msg);
+        showToast('error', msg, toastId);
         return;
       }
 
@@ -183,9 +189,13 @@ export function TasksClient({
       setAssignAll(false);
       setSelectedIds([]);
       setShowCreate(false);
-      setSuccessMsg(`Tugas "${data.task.title}" berhasil dibuat.`);
+      const okText = `Tugas "${data.task.title}" berhasil dibuat.`;
+      setSuccessMsg(okText);
+      showToast('success', okText, toastId);
     } catch {
-      setErrorMsg('Gagal terhubung ke server.');
+      const msg = 'Gagal terhubung ke server.';
+      setErrorMsg(msg);
+      showToast('error', msg, toastId);
     } finally {
       setCreating(false);
     }

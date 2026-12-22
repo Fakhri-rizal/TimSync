@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { randomBytes } from 'crypto';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -16,9 +17,9 @@ export function generateRandomInternalEmail(): string {
 
 /**
  * Mengambil profil pengguna yang sedang login beserta data timnya.
- * Mengembalikan null jika belum login, profil tidak aktif, atau tim dinonaktifkan.
+ * Menggunakan React.cache() per-request agar tidak terjadi query ganda dalam satu render.
  */
-export async function getCurrentUserProfile(): Promise<Profile | null> {
+export const getCurrentUserProfile = cache(async (): Promise<Profile | null> => {
   try {
     const supabase = await createClient();
     const {
@@ -45,7 +46,7 @@ export async function getCurrentUserProfile(): Promise<Profile | null> {
   } catch {
     return null;
   }
-}
+});
 
 export function hasRole(profile: Profile | null, roles: UserRole[]): boolean {
   if (!profile) return false;

@@ -63,6 +63,12 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
+  // Untuk API route, validasi profil lengkap (is_active, role, team_id) dilakukan oleh getCurrentUserProfile()
+  // di dalam masing-masing route handler agar tidak terjadi query ganda.
+  if (pathname.startsWith('/api/')) {
+    return supabaseResponse;
+  }
+
   const { data: profile, error: profileError } = await supabase
     .from('profiles')
     .select(

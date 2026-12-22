@@ -3,9 +3,11 @@
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { KeyRound, Loader2, LogOut } from 'lucide-react';
+import { useToast } from '@/components/ToastProvider';
 
 export default function ChangePasswordPage() {
   const router = useRouter();
+  const { showToast } = useToast();
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -15,19 +17,25 @@ export default function ChangePasswordPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (loading || redirecting) return;
     setErrorMsg('');
 
     if (newPassword.length < 8) {
-      setErrorMsg('Password baru minimal 8 karakter.');
+      const msg = 'Password baru minimal 8 karakter.';
+      setErrorMsg(msg);
+      showToast('error', msg);
       return;
     }
     if (newPassword !== confirmPassword) {
-      setErrorMsg('Konfirmasi password tidak cocok.');
+      const msg = 'Konfirmasi password tidak cocok.';
+      setErrorMsg(msg);
+      showToast('error', msg);
       return;
     }
 
     setLoading(true);
     setStatusMsg('Menyimpan password baru...');
+    const toastId = showToast('loading', 'Menyimpan password baru...');
     try {
       const res = await fetch('/api/auth/change-password', {
         method: 'POST',
@@ -36,19 +44,25 @@ export default function ChangePasswordPage() {
       });
       const data = await res.json();
       if (!res.ok) {
+        const msg = data.error || 'Gagal mengganti password.';
         setStatusMsg('');
-        setErrorMsg(data.error || 'Gagal mengganti password.');
+        setErrorMsg(msg);
+        showToast('error', msg, toastId);
         setLoading(false);
         return;
       }
 
       setRedirecting(true);
-      setStatusMsg('Password berhasil disimpan! Mengalihkan ke dasbor...');
+      const okMsg = 'Password berhasil disimpan! Mengalihkan ke dasbor...';
+      setStatusMsg(okMsg);
+      showToast('success', okMsg, toastId);
       router.push('/dashboard?welcome=1');
       router.refresh();
     } catch {
+      const msg = 'Gagal terhubung ke server.';
       setStatusMsg('');
-      setErrorMsg('Gagal terhubung ke server.');
+      setErrorMsg(msg);
+      showToast('error', msg, toastId);
       setLoading(false);
     }
   }

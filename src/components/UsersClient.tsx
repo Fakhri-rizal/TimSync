@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Copy, Check, KeyRound, Power, UserPlus } from 'lucide-react';
 import { ROLE_LABELS, type Profile, type Team, type UserRole } from '@/types/database';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { useToast } from '@/components/ToastProvider';
 
 interface UsersClientProps {
   actorRole: UserRole;
@@ -23,6 +24,7 @@ export function UsersClient({
   initialUsers,
   teams,
 }: UsersClientProps) {
+  const { showToast } = useToast();
   const [users, setUsers] = useState<Profile[]>(initialUsers);
   const [username, setUsername] = useState('');
   const [fullName, setFullName] = useState('');
@@ -47,9 +49,11 @@ export function UsersClient({
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
+    if (creating) return;
     setErrorMsg('');
     setCredential(null);
     setCreating(true);
+    const toastId = showToast('loading', 'Membuat akun baru...');
 
     try {
       const res = await fetch('/api/users', {
@@ -63,7 +67,9 @@ export function UsersClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        setErrorMsg(data.error || 'Gagal membuat akun.');
+        const msg = data.error || 'Gagal membuat akun.';
+        setErrorMsg(msg);
+        showToast('error', msg, toastId);
         return;
       }
       setUsers((prev) => [data.user, ...prev]);
@@ -75,20 +81,29 @@ export function UsersClient({
         teamCode: data.teamCode,
         actionLabel: 'Akun Baru Dibuat',
       });
+      showToast('success', `Akun @${data.user.username} berhasil dibuat.`, toastId);
     } catch {
-      setErrorMsg('Gagal terhubung ke server.');
+      const msg = 'Gagal terhubung ke server.';
+      setErrorMsg(msg);
+      showToast('error', msg, toastId);
     } finally {
       setCreating(false);
     }
   }
 
   async function handleConfirmAction() {
-    if (!confirmAction) return;
+    if (!confirmAction || processingAction) return;
     setErrorMsg('');
     setCredential(null);
     setProcessingAction(true);
 
     const { user, type } = confirmAction;
+    const toastId = showToast(
+      'loading',
+      type === 'reset_password'
+        ? `Me-reset password @${user.username}...`
+        : `Memperbarui status @${user.username}...`
+    );
 
     try {
       const payload =
@@ -103,7 +118,9 @@ export function UsersClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        setErrorMsg(data.error || 'Gagal memproses aksi.');
+        const msg = data.error || 'Gagal memproses aksi.';
+        setErrorMsg(msg);
+        showToast('error', msg, toastId);
         return;
       }
 
@@ -114,15 +131,23 @@ export function UsersClient({
           teamCode: data.teamCode,
           actionLabel: 'Password Berhasil Di-reset',
         });
+        showToast('success', `Password @${user.username} berhasil di-reset.`, toastId);
       } else {
         setUsers((prev) =>
           prev.map((u) => (u.id === user.id ? data.user : u))
+        );
+        showToast(
+          'success',
+          `Akun @${user.username} ${!user.is_active ? 'diaktifkan' : 'dinonaktifkan'}.`,
+          toastId
         );
       }
 
       setConfirmAction(null);
     } catch {
-      setErrorMsg('Gagal terhubung ke server.');
+      const msg = 'Gagal terhubung ke server.';
+      setErrorMsg(msg);
+      showToast('error', msg, toastId);
     } finally {
       setProcessingAction(false);
     }
@@ -131,6 +156,7 @@ export function UsersClient({
   async function copyPassword(pwd: string) {
     await navigator.clipboard.writeText(pwd);
     setCopiedPwd(true);
+    showToast('success', 'Password awal disalin ke papan klip.');
     setTimeout(() => setCopiedPwd(false), 2000);
   }
 

@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Save, KeyRound } from 'lucide-react';
 import { ROLE_LABELS, type Profile } from '@/types/database';
+import { useToast } from '@/components/ToastProvider';
 
 interface ProfileClientProps {
   initialProfile: Profile;
@@ -11,6 +12,7 @@ interface ProfileClientProps {
 
 export function ProfileClient({ initialProfile }: ProfileClientProps) {
   const router = useRouter();
+  const { showToast } = useToast();
   const [username, setUsername] = useState(initialProfile.username);
   const [fullName, setFullName] = useState(initialProfile.full_name);
   const [notificationEmail, setNotificationEmail] = useState(
@@ -33,8 +35,10 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
 
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
+    if (savingProfile) return;
     setProfileMsg(null);
     setSavingProfile(true);
+    const toastId = showToast('loading', 'Menyimpan perubahan profil...');
     try {
       const res = await fetch('/api/profile', {
         method: 'PATCH',
@@ -47,22 +51,21 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
       });
       const data = await res.json();
       if (!res.ok) {
-        setProfileMsg({
-          type: 'error',
-          text: data.error || 'Gagal memperbarui profil.',
-        });
+        const msg = data.error || 'Gagal memperbarui profil.';
+        setProfileMsg({ type: 'error', text: msg });
+        showToast('error', msg, toastId);
         return;
       }
       setProfileMsg({
         type: 'success',
         text: 'Profil berhasil diperbarui.',
       });
+      showToast('success', 'Profil berhasil diperbarui.', toastId);
       router.refresh();
     } catch {
-      setProfileMsg({
-        type: 'error',
-        text: 'Gagal terhubung ke server.',
-      });
+      const msg = 'Gagal terhubung ke server.';
+      setProfileMsg({ type: 'error', text: msg });
+      showToast('error', msg, toastId);
     } finally {
       setSavingProfile(false);
     }
@@ -70,18 +73,24 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
 
   async function handleChangePassword(e: React.FormEvent) {
     e.preventDefault();
+    if (savingPwd) return;
     setPwdMsg(null);
 
     if (newPassword.length < 8) {
-      setPwdMsg({ type: 'error', text: 'Password baru minimal 8 karakter.' });
+      const msg = 'Password baru minimal 8 karakter.';
+      setPwdMsg({ type: 'error', text: msg });
+      showToast('error', msg);
       return;
     }
     if (newPassword !== confirmPassword) {
-      setPwdMsg({ type: 'error', text: 'Konfirmasi password tidak cocok.' });
+      const msg = 'Konfirmasi password tidak cocok.';
+      setPwdMsg({ type: 'error', text: msg });
+      showToast('error', msg);
       return;
     }
 
     setSavingPwd(true);
+    const toastId = showToast('loading', 'Memperbarui password...');
     try {
       const res = await fetch('/api/auth/change-password', {
         method: 'POST',
@@ -90,10 +99,9 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
       });
       const data = await res.json();
       if (!res.ok) {
-        setPwdMsg({
-          type: 'error',
-          text: data.error || 'Gagal mengganti password.',
-        });
+        const msg = data.error || 'Gagal mengganti password.';
+        setPwdMsg({ type: 'error', text: msg });
+        showToast('error', msg, toastId);
         return;
       }
       setCurrentPassword('');
@@ -103,11 +111,11 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
         type: 'success',
         text: 'Password berhasil diperbarui.',
       });
+      showToast('success', 'Password berhasil diperbarui.', toastId);
     } catch {
-      setPwdMsg({
-        type: 'error',
-        text: 'Gagal terhubung ke server.',
-      });
+      const msg = 'Gagal terhubung ke server.';
+      setPwdMsg({ type: 'error', text: msg });
+      showToast('error', msg, toastId);
     } finally {
       setSavingPwd(false);
     }
