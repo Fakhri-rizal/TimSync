@@ -19,6 +19,9 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
   const [notificationEmail, setNotificationEmail] = useState(
     initialProfile.notification_email ?? ''
   );
+  const [whatsappNumber, setWhatsappNumber] = useState(
+    initialProfile.whatsapp_number ?? ''
+  );
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState<{
     type: 'success' | 'error';
@@ -48,6 +51,7 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
           username: username.trim(),
           full_name: fullName.trim(),
           notification_email: notificationEmail.trim(),
+          whatsapp_number: whatsappNumber.trim(),
         }),
       });
       const data = await res.json();
@@ -56,6 +60,9 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
         setProfileMsg({ type: 'error', text: msg });
         showToast('error', msg, toastId);
         return;
+      }
+      if (data.profile?.whatsapp_number !== undefined) {
+        setWhatsappNumber(data.profile.whatsapp_number ?? '');
       }
       setProfileMsg({
         type: 'success',
@@ -183,6 +190,22 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
                 onChange={(e) => setFullName(e.target.value)}
                 className="min-h-[44px] w-full rounded-[10px] border border-[#E5E7EB] px-3.5 text-sm outline-none focus:border-[#1E3A5F]"
               />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-[#1F2933]">
+                Nomor WhatsApp Notifikasi (Opsional)
+              </label>
+              <input
+                type="tel"
+                value={whatsappNumber}
+                onChange={(e) => setWhatsappNumber(e.target.value)}
+                placeholder="Contoh: 6281234567890"
+                className="min-h-[44px] w-full rounded-[10px] border border-[#E5E7EB] px-3.5 text-sm outline-none focus:border-[#1E3A5F]"
+              />
+              <p className="mt-1 text-xs text-[#6B7280]">
+                Format 628... Hanya digunakan untuk notifikasi akun Anda sendiri.
+              </p>
             </div>
 
             <div>

@@ -2,6 +2,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import type { NotificationType } from '@/types/database';
 import { sendEmailNotification } from '@/lib/notifications/email';
 import { sendWebPushToUsers } from '@/lib/notifications/push';
+import { sendWhatsAppNotification } from '@/lib/notifications/whatsapp';
 
 export interface DispatchNotificationInput {
   userIds: string[];
@@ -16,8 +17,9 @@ export interface DispatchNotificationInput {
 /**
  * Mengirim notifikasi ke semua kanal:
  * 1) Dalam aplikasi (tabel notifications + Realtime)
- * 2) Web Push (VAPID atau simulasi log)
+ * 2) WhatsApp (Meta Cloud API / Gateway HTTP atau simulasi log)
  * 3) Email (Resend atau simulasi log)
+ * 4) Web Push (VAPID atau simulasi log)
  */
 export async function dispatchNotification(
   input: DispatchNotificationInput
@@ -45,7 +47,7 @@ export async function dispatchNotification(
 
     const { data: recipients } = await admin
       .from('profiles')
-      .select('id, notification_email, is_active')
+      .select('id, notification_email, whatsapp_number, is_active')
       .in('id', uniqueUserIds)
       .eq('is_active', true);
 
@@ -53,19 +55,33 @@ export async function dispatchNotification(
     const emailTargets = (recipients ?? [])
       .map((r) => r.notification_email)
       .filter((email): email is string => Boolean(email && email.trim()));
+    const whatsappTargets = (recipients ?? [])
+      .map((r) => r.whatsapp_number)
+      .filter((wa): wa is string => Boolean(wa && wa.trim()));
+
+    const targetUrl =
+      input.url ?? (input.taskId ? `/tugas/${input.taskId}` : '/notifikasi');
 
     await Promise.all([
       sendWebPushToUsers(activeIds, {
         title: input.title,
         body: input.body,
-        url: input.url ?? (input.taskId ? `/tugas/${input.taskId}` : '/notifikasi'),
+        url: targetUrl,
       }),
+      ...whatsappTargets.map((wa) =>
+        sendWhatsAppNotification({
+          to: wa,
+          title: input.title,
+          body: input.body,
+          url: targetUrl,
+        })
+      ),
       ...emailTargets.map((email) =>
         sendEmailNotification({
           to: email,
           subject: `[TimSync] ${input.title}`,
           text: input.body,
-          url: input.url,
+          url: targetUrl,
         })
       ),
     ]);

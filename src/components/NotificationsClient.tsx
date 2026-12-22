@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Bell, CheckCheck, ExternalLink } from 'lucide-react';
+import { Bell, CheckCheck, ExternalLink, MessageCircle, Save } from 'lucide-react';
 import type { AppNotification, NotificationType } from '@/types/database';
 import { createClient as createBrowserSupabase } from '@/lib/supabase/client';
 import { useToast } from '@/components/ToastProvider';
@@ -11,6 +11,10 @@ import { PwaInstallGuide } from '@/components/PwaInstallGuide';
 
 interface NotificationsClientProps {
   userId: string;
+  username: string;
+  fullName: string;
+  notificationEmail: string;
+  initialWhatsappNumber: string;
   initialNotifications: AppNotification[];
 }
 
@@ -25,11 +29,17 @@ const TYPE_LABELS: Record<NotificationType, string> = {
 
 export function NotificationsClient({
   userId,
+  username,
+  fullName,
+  notificationEmail,
+  initialWhatsappNumber,
   initialNotifications,
 }: NotificationsClientProps) {
   const { showToast } = useToast();
   const [items, setItems] = useState<AppNotification[]>(initialNotifications);
   const [busy, setBusy] = useState(false);
+  const [waNumber, setWaNumber] = useState(initialWhatsappNumber);
+  const [savingWa, setSavingWa] = useState(false);
 
   useEffect(() => {
     const supabase = createBrowserSupabase();
@@ -92,6 +102,42 @@ export function NotificationsClient({
     });
   }
 
+  async function handleSaveWhatsapp(e: React.FormEvent) {
+    e.preventDefault();
+    if (savingWa) return;
+    setSavingWa(true);
+    const toastId = showToast('loading', 'Menyimpan nomor WhatsApp...');
+    try {
+      const res = await fetch('/api/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username,
+          full_name: fullName,
+          notification_email: notificationEmail,
+          whatsapp_number: waNumber.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast('error', data.error || 'Gagal menyimpan nomor WhatsApp.', toastId);
+        return;
+      }
+      setWaNumber(data.profile?.whatsapp_number ?? '');
+      showToast(
+        'success',
+        data.profile?.whatsapp_number
+          ? 'Nomor WhatsApp berhasil dihubungkan ke akun Anda.'
+          : 'Nomor WhatsApp dihapus dari akun Anda.',
+        toastId
+      );
+    } catch {
+      showToast('error', 'Gagal terhubung ke server.', toastId);
+    } finally {
+      setSavingWa(false);
+    }
+  }
+
   const unreadCount = items.filter((n) => !n.is_read).length;
 
   return (
@@ -121,6 +167,39 @@ export function NotificationsClient({
           </button>
         )}
       </div>
+
+      {/* Pengaturan Nomor WhatsApp Akun */}
+      <form
+        onSubmit={handleSaveWhatsapp}
+        className="rounded-[10px] border border-[#E5E7EB] bg-white p-5 space-y-3"
+      >
+        <div className="flex items-center gap-2">
+          <MessageCircle className="h-5 w-5 text-emerald-600" />
+          <h2 className="text-base font-semibold text-[#1F2933]">
+            Notifikasi WhatsApp Akun (@{username})
+          </h2>
+        </div>
+        <p className="text-xs text-[#6B7280]">
+          Masukkan nomor WhatsApp Anda (format <span className="font-mono">628...</span>). Satu nomor hanya terhubung ke satu akun dan tidak dapat tertimpa akun lain.
+        </p>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input
+            type="tel"
+            value={waNumber}
+            onChange={(e) => setWaNumber(e.target.value)}
+            placeholder="Contoh: 6281234567890"
+            className="min-h-[44px] flex-1 rounded-[10px] border border-[#E5E7EB] px-3.5 text-sm outline-none focus:border-[#1E3A5F]"
+          />
+          <button
+            type="submit"
+            disabled={savingWa}
+            className="flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] bg-[#1E3A5F] px-5 text-sm font-semibold text-white transition hover:bg-[#162C49] disabled:opacity-50"
+          >
+            <Save className="h-4 w-4" />
+            <span>{savingWa ? 'Menyimpan...' : 'Simpan Nomor WA'}</span>
+          </button>
+        </div>
+      </form>
 
       <PushNotificationSetup />
       <PwaInstallGuide />

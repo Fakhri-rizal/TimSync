@@ -24,6 +24,7 @@ export interface Profile {
   team_id: string | null;
   created_by: string | null;
   notification_email: string | null;
+  whatsapp_number: string | null;
   must_change_password: boolean;
   is_active: boolean;
   failed_login_attempts: number;

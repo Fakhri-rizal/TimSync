@@ -336,7 +336,7 @@ async function main() {
     // Uji Kolom Sensitif profiles tidak boleh terbaca pengguna lain
     const { data: sensCols, error: sensColsErr } = await clientAnggotaA
       .from('profiles')
-      .select('notification_email, failed_login_attempts, locked_until')
+      .select('notification_email, whatsapp_number, failed_login_attempts, locked_until')
       .eq('id', ketuaA.id);
     record(
       '[Keamanan Kolom] Kolom sensitif profiles tidak dapat dibaca pengguna lain via client',

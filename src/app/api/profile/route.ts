@@ -4,6 +4,20 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { getCurrentUserProfile, USERNAME_REGEX } from '@/lib/auth';
 import { recordAuditLog } from '@/lib/audit';
 
+const WHATSAPP_REGEX = /^628[0-9]{7,13}$/;
+
+function normalizeWhatsApp(raw?: string | null): string | null {
+  if (!raw) return null;
+  let digits = raw.replace(/[\s\-().]/g, '');
+  if (!digits) return null;
+  if (digits.startsWith('+62')) {
+    digits = '62' + digits.slice(3);
+  } else if (digits.startsWith('08')) {
+    digits = '62' + digits.slice(1);
+  }
+  return digits;
+}
+
 const updateProfileSchema = z.object({
   username: z
     .string()
@@ -23,6 +37,7 @@ const updateProfileSchema = z.object({
     .email('Format email notifikasi tidak valid')
     .or(z.literal(''))
     .optional(),
+  whatsapp_number: z.string().trim().optional().nullable(),
 });
 
 export async function GET() {
@@ -52,6 +67,17 @@ export async function PATCH(request: Request) {
     const newUsername = parsed.data.username.toLowerCase();
     const newFullName = parsed.data.full_name;
     const newEmail = parsed.data.notification_email?.trim() || null;
+    const normalizedWa = normalizeWhatsApp(parsed.data.whatsapp_number);
+
+    if (normalizedWa && !WHATSAPP_REGEX.test(normalizedWa)) {
+      return NextResponse.json(
+        {
+          error:
+            'Nomor WhatsApp harus berformat 628... (10-16 digit angka, contoh: 6281234567890).',
+        },
+        { status: 400 }
+      );
+    }
 
     const admin = createAdminClient();
 
@@ -74,12 +100,32 @@ export async function PATCH(request: Request) {
       }
     }
 
+    if (normalizedWa && normalizedWa !== profile.whatsapp_number) {
+      const { data: waOwner } = await admin
+        .from('profiles')
+        .select('id')
+        .eq('whatsapp_number', normalizedWa)
+        .neq('id', profile.id)
+        .maybeSingle();
+
+      if (waOwner) {
+        return NextResponse.json(
+          {
+            error:
+              'Nomor WhatsApp tersebut sudah terhubung ke akun lain. Gunakan nomor milik Anda sendiri.',
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     const { data: updated, error: updateError } = await admin
       .from('profiles')
       .update({
         username: newUsername,
         full_name: newFullName,
         notification_email: newEmail,
+        whatsapp_number: normalizedWa,
       })
       .eq('id', profile.id)
       .select('*, team:teams!profiles_team_id_fkey(*)')
@@ -104,6 +150,7 @@ export async function PATCH(request: Request) {
       details: {
         username_changed: newUsername !== profile.username.toLowerCase(),
         full_name: newFullName,
+        whatsapp_configured: Boolean(normalizedWa),
       },
     });
 

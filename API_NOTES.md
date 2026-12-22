@@ -18,6 +18,10 @@ Dokumen ini menjelaskan seluruh variabel environment yang dibutuhkan oleh **TimS
 | `VAPID_SUBJECT` | Konfigurasi | Identitas pengirim VAPID (format `mailto:email@domain.com` atau URL situs). | Isi dengan alamat email admin atau URL aplikasi Anda. | `src/lib/notifications/push.ts` (Tahap 4) |
 | `RESEND_API_KEY` | **Rahasia (Server Only)** | API key layanan email Resend untuk mengirim notifikasi email. | Daftar di [resend.com](https://resend.com) -> **API Keys** -> **Create API Key**. | `src/lib/notifications/email.ts` (Tahap 4) |
 | `EMAIL_FROM` | Konfigurasi | Alamat pengirim email notifikasi (contoh: `TimSync <noreply@domainanda.com>`). | Verifikasi domain di Resend atau gunakan alamat pengirim uji coba Resend. | `src/lib/notifications/email.ts` (Tahap 4) |
+| `WHATSAPP_CLOUD_TOKEN` | **Rahasia (Server Only)** | Token akses WhatsApp Cloud API (Meta). | Meta for Developers -> WhatsApp -> **API Setup**. | `src/lib/notifications/whatsapp.ts` |
+| `WHATSAPP_PHONE_NUMBER_ID` | Konfigurasi | Phone Number ID WhatsApp Cloud API (Meta). | Meta for Developers -> WhatsApp -> **API Setup**. | `src/lib/notifications/whatsapp.ts` |
+| `WHATSAPP_GATEWAY_URL` | Konfigurasi | URL endpoint HTTP Gateway WhatsApp (mis. Fonnte/Wablas) jika tidak memakai Cloud API Meta. | Dashboard penyedia Gateway WhatsApp Anda. | `src/lib/notifications/whatsapp.ts` |
+| `WHATSAPP_GATEWAY_TOKEN` | **Rahasia (Server Only)** | API token untuk Gateway HTTP WhatsApp. | Dashboard penyedia Gateway WhatsApp Anda. | `src/lib/notifications/whatsapp.ts` |
 | `CRON_SECRET` | **Rahasia (Server Only)** | Token otorisasi untuk mengamankan endpoint cron `/api/cron/deadline-reminders`. | Buat string acak panjang (mis. `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`). | `src/app/api/cron/deadline-reminders/route.ts` (Tahap 4) |
 
 ---
