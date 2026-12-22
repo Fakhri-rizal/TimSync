@@ -90,8 +90,10 @@ async function main() {
   async function createTestUser(opts: {
     username: string;
     fullName: string;
-    role: 'manpro' | 'ketua' | 'anggota';
+    role: 'admin' | 'manpro' | 'ketua' | 'anggota';
     teamId: string | null;
+    mustChangePassword?: boolean;
+    isActive?: boolean;
   }) {
     const internalEmail = `uji_${runId}_${opts.username}@internal.timsync.local`;
     const { data: authData, error: authErr } =
@@ -111,8 +113,9 @@ async function main() {
       full_name: opts.fullName,
       role: opts.role,
       team_id: opts.teamId,
-      must_change_password: false,
-      is_active: true,
+      notification_email: `rahasia_${opts.username}@example.com`,
+      must_change_password: opts.mustChangePassword ?? false,
+      is_active: opts.isActive ?? true,
     });
     if (profErr) {
       throw new Error(`Gagal membuat profil uji ${opts.username}: ${profErr.message}`);
@@ -122,7 +125,14 @@ async function main() {
   }
 
   try {
-    console.log('Menyiapkan data uji sementara untuk Tim A dan Tim B...');
+    console.log('Menyiapkan data uji sementara untuk Tim A, Tim B, dan Admin...');
+
+    const adminUser = await createTestUser({
+      username: `admin_${runId}`,
+      fullName: 'Admin Uji',
+      role: 'admin',
+      teamId: null,
+    });
 
     const manpro = await createTestUser({
       username: `manpro_${runId}`,
@@ -168,6 +178,13 @@ async function main() {
       fullName: 'Anggota Tim A',
       role: 'anggota',
       teamId: teamA.id,
+    });
+    const anggotaMustChange = await createTestUser({
+      username: `anggota_mcp_${runId}`,
+      fullName: 'Anggota Wajib Ganti Password',
+      role: 'anggota',
+      teamId: teamA.id,
+      mustChangePassword: true,
     });
     const ketuaB = await createTestUser({
       username: `ketua_b_${runId}`,
@@ -222,6 +239,20 @@ async function main() {
       throw new Error(`Gagal insert task_assignees uji: ${assignInsertErr.message}`);
     }
 
+    const { data: noteA, error: noteAErr } = await admin
+      .from('task_notes')
+      .insert({
+        task_id: taskA.id,
+        team_id: teamA.id,
+        author_id: ketuaA.id,
+        content: `Note rahasia Tim A ${runId}`,
+      })
+      .select('id')
+      .single();
+    if (noteAErr || !noteA) {
+      throw new Error(`Gagal insert task_notes uji: ${noteAErr?.message}`);
+    }
+
     // =========================================================
     // BAGIAN 0: Kontrol Positif Tim A (Supabase Client RLS & Storage)
     // =========================================================
@@ -266,6 +297,29 @@ async function main() {
       ownDownloadErr ? `Gagal: ${ownDownloadErr.message}` : 'Berhasil diunduh'
     );
 
+    const { data: ownNotesA } = await clientAnggotaA
+      .from('task_notes')
+      .select('id')
+      .eq('task_id', taskA.id);
+    record(
+      '[Kontrol Positif RLS] Anggota Tim A baca task_notes Tim A',
+      (ownNotesA?.length ?? 0) === 1,
+      `Baris terbaca: ${ownNotesA?.length ?? 0}`
+    );
+
+    // Uji Kolom Sensitif profiles tidak boleh terbaca pengguna lain
+    const { data: sensCols, error: sensColsErr } = await clientAnggotaA
+      .from('profiles')
+      .select('notification_email, failed_login_attempts, locked_until')
+      .eq('id', ketuaA.id);
+    record(
+      '[Keamanan Kolom] Kolom sensitif profiles tidak dapat dibaca pengguna lain via client',
+      Boolean(sensColsErr) || !sensCols || sensCols.length === 0,
+      sensColsErr
+        ? `Ditolak (${sensColsErr.message})`
+        : `Baris terbaca: ${sensCols?.length ?? 0}`
+    );
+
     // =========================================================
     // BAGIAN 1: Uji Isolasi Supabase Client (Ketua B & Anggota B)
     // =========================================================
@@ -274,10 +328,17 @@ async function main() {
       { label: 'Anggota Tim B', user: anggotaB },
     ];
 
+    const clientKetuaB = createClient(supabaseUrl, publishableKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+
     for (const attacker of attackers) {
-      const clientAttacker = createClient(supabaseUrl, publishableKey, {
-        auth: { autoRefreshToken: false, persistSession: false },
-      });
+      const clientAttacker =
+        attacker.label === 'Ketua Tim B'
+          ? clientKetuaB
+          : createClient(supabaseUrl, publishableKey, {
+              auth: { autoRefreshToken: false, persistSession: false },
+            });
       const { error: signInAttErr } =
         await clientAttacker.auth.signInWithPassword({
           email: attacker.user.email,
@@ -339,7 +400,66 @@ async function main() {
         (readAudit?.length ?? 0) === 0,
         `Baris terbaca: ${readAudit?.length ?? 0}`
       );
+
+      const { data: readNotesA } = await clientAttacker
+        .from('task_notes')
+        .select('id')
+        .eq('task_id', taskA.id);
+      record(
+        `[RLS] ${attacker.label} baca task_notes Tim A via Supabase client`,
+        (readNotesA?.length ?? 0) === 0,
+        `Baris terbaca: ${readNotesA?.length ?? 0}`
+      );
+
+      const { error: insertNoteErr } = await clientAttacker
+        .from('task_notes')
+        .insert({
+          task_id: taskA.id,
+          team_id: teamA.id,
+          author_id: attacker.user.id,
+          content: 'Disusup Tim B',
+        });
+      record(
+        `[RLS] ${attacker.label} tulis task_notes ke Tim A via Supabase client`,
+        Boolean(insertNoteErr),
+        insertNoteErr
+          ? `Ditolak (${insertNoteErr.message})`
+          : 'BERHASIL MENULIS (BAHAYA)'
+      );
     }
+
+    // Uji Realtime Lintas Tim: Ketua Tim B subscribe ke task_notes Tim A
+    let receivedCrossTeamRealtime = false;
+    const rtChannel = clientKetuaB
+      .channel(`rt-attack-${runId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'task_notes',
+          filter: `task_id=eq.${taskA.id}`,
+        },
+        () => {
+          receivedCrossTeamRealtime = true;
+        }
+      )
+      .subscribe();
+
+    await new Promise((r) => setTimeout(r, 1500));
+    await admin.from('task_notes').insert({
+      task_id: taskA.id,
+      team_id: teamA.id,
+      author_id: ketuaA.id,
+      content: `Uji realtime lintas tim ${runId}`,
+    });
+    await new Promise((r) => setTimeout(r, 1500));
+    await clientKetuaB.removeChannel(rtChannel);
+    record(
+      '[Realtime RLS] Ketua Tim B tidak menerima event Realtime task_notes Tim A',
+      !receivedCrossTeamRealtime,
+      receivedCrossTeamRealtime ? 'MENERIMA EVENT (BAHAYA)' : 'Tidak ada event lintas tim'
+    );
 
     // =========================================================
     // BAGIAN 2: Uji Append-Only audit_logs & Delete Tim/Profil
@@ -395,7 +515,7 @@ async function main() {
     }
 
     // =========================================================
-    // BAGIAN 3: Uji API Route Next.js (Kontrol Positif + Penyerang)
+    // BAGIAN 3: Uji API Route Next.js
     // =========================================================
     let serverReachable = true;
     try {
@@ -411,6 +531,11 @@ async function main() {
         `Server tidak berjalan di ${baseUrl}. Jalankan "npm run dev" lalu ulangi script ini.`
       );
     } else {
+      const cookieAdmin = await apiLogin(baseUrl, {
+        mode: 'management',
+        username: adminUser.username,
+        password: tempPassword,
+      });
       const cookieKetuaA = await apiLogin(baseUrl, {
         mode: 'team',
         teamCode: teamA.code,
@@ -421,6 +546,12 @@ async function main() {
         mode: 'team',
         teamCode: teamA.code,
         username: anggotaA.username,
+        password: tempPassword,
+      });
+      const cookieMcp = await apiLogin(baseUrl, {
+        mode: 'team',
+        teamCode: teamA.code,
+        username: anggotaMustChange.username,
         password: tempPassword,
       });
       const cookieKetuaB = await apiLogin(baseUrl, {
@@ -436,7 +567,14 @@ async function main() {
         password: tempPassword,
       });
 
-      if (!cookieKetuaA || !cookieAnggotaA || !cookieKetuaB || !cookieAnggotaB) {
+      if (
+        !cookieAdmin ||
+        !cookieKetuaA ||
+        !cookieAnggotaA ||
+        !cookieMcp ||
+        !cookieKetuaB ||
+        !cookieAnggotaB
+      ) {
         record(
           '[API Route] Login sesi uji via /api/auth/login',
           false,
@@ -447,22 +585,37 @@ async function main() {
         const resPosGet = await fetch(`${baseUrl}/api/tasks/${taskA.id}`, {
           headers: { Cookie: cookieKetuaA },
         });
-        const posGetBody = !resPosGet.ok ? await resPosGet.text() : '';
         record(
           '[Kontrol Positif API] Ketua Tim A baca tugas Tim A',
           resPosGet.status === 200,
-          `HTTP ${resPosGet.status}${posGetBody ? ` (${posGetBody})` : ''}`
+          `HTTP ${resPosGet.status}`
         );
 
         const resPosEv = await fetch(
           `${baseUrl}/api/tasks/${taskA.id}/evidence?path=${encodeURIComponent(storagePathToClean)}`,
           { headers: { Cookie: cookieAnggotaA }, redirect: 'manual' }
         );
-        const posEvBody = resPosEv.status >= 400 ? await resPosEv.text() : '';
         record(
           '[Kontrol Positif API] Anggota Tim A unduh bukti Tim A',
           resPosEv.status === 307 || resPosEv.status === 200,
-          `HTTP ${resPosEv.status}${posEvBody ? ` (${posEvBody})` : ''}`
+          `HTTP ${resPosEv.status}`
+        );
+
+        const resPosNote = await fetch(
+          `${baseUrl}/api/tasks/${taskA.id}/notes`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Cookie: cookieAnggotaA,
+            },
+            body: JSON.stringify({ content: 'Balasan note Anggota A' }),
+          }
+        );
+        record(
+          '[Kontrol Positif API] Anggota Tim A kirim note pada tugas Tim A',
+          resPosNote.status === 201,
+          `HTTP ${resPosNote.status}`
         );
 
         // Uji Penyerang Tim B (Ketua B & Anggota B)
@@ -503,6 +656,33 @@ async function main() {
             `[API] ${att.label} unduh bukti Tim A (GET /api/tasks/[id]/evidence)`,
             resGetEvidence.status === 403 || resGetEvidence.status === 404,
             `HTTP ${resGetEvidence.status}`
+          );
+
+          const resGetNotes = await fetch(
+            `${baseUrl}/api/tasks/${taskA.id}/notes`,
+            { headers: { Cookie: att.cookie } }
+          );
+          record(
+            `[API] ${att.label} baca note Tim A (GET /api/tasks/[id]/notes)`,
+            resGetNotes.status === 403 || resGetNotes.status === 404,
+            `HTTP ${resGetNotes.status}`
+          );
+
+          const resPostNotes = await fetch(
+            `${baseUrl}/api/tasks/${taskA.id}/notes`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Cookie: att.cookie,
+              },
+              body: JSON.stringify({ content: 'Spam lintas tim' }),
+            }
+          );
+          record(
+            `[API] ${att.label} kirim note ke Tim A (POST /api/tasks/[id]/notes)`,
+            resPostNotes.status === 403 || resPostNotes.status === 404,
+            `HTTP ${resPostNotes.status}`
           );
         }
 
@@ -546,6 +726,49 @@ async function main() {
           '[API] Anggota A panggil action "approve" milik Ketua',
           resMemberApprove.status === 403,
           `HTTP ${resMemberApprove.status}`
+        );
+
+        // Riwayat hanya Admin
+        const resAuditAdmin = await fetch(`${baseUrl}/api/audit-logs`, {
+          headers: { Cookie: cookieAdmin },
+        });
+        record(
+          '[API] Admin baca riwayat aktivitas (GET /api/audit-logs)',
+          resAuditAdmin.status === 200,
+          `HTTP ${resAuditAdmin.status}`
+        );
+
+        const resAuditNonAdmin = await fetch(`${baseUrl}/api/audit-logs`, {
+          headers: { Cookie: cookieKetuaA },
+        });
+        record(
+          '[API] Non-Admin ditolak baca riwayat aktivitas (GET /api/audit-logs)',
+          resAuditNonAdmin.status === 403,
+          `HTTP ${resAuditNonAdmin.status}`
+        );
+
+        // Akun belum ganti password ditolak API route
+        const resMcpTasks = await fetch(`${baseUrl}/api/tasks`, {
+          headers: { Cookie: cookieMcp },
+        });
+        record(
+          '[API Auth] Akun belum ganti password ditolak di /api/tasks',
+          resMcpTasks.status === 401 || resMcpTasks.status === 403,
+          `HTTP ${resMcpTasks.status}`
+        );
+
+        // Akun dinonaktifkan di tengah sesi langsung ditolak API route
+        await admin
+          .from('profiles')
+          .update({ is_active: false })
+          .eq('id', anggotaA.id);
+        const resInactiveApi = await fetch(`${baseUrl}/api/tasks`, {
+          headers: { Cookie: cookieAnggotaA },
+        });
+        record(
+          '[API Auth] Akun dinonaktifkan ditolak di /api/tasks',
+          resInactiveApi.status === 401 || resInactiveApi.status === 403,
+          `HTTP ${resInactiveApi.status}`
         );
       }
     }

@@ -8,6 +8,7 @@ import {
   ClipboardList,
   Users,
   FolderKanban,
+  History,
   UserCircle,
   LogOut,
   Loader2,
@@ -60,6 +61,12 @@ export function AppShell({ profile, children }: AppShellProps) {
             : 'Kelola Anggota',
       icon: Users,
       visible: profile.role !== 'anggota',
+    },
+    {
+      href: '/riwayat',
+      label: 'Riwayat',
+      icon: History,
+      visible: profile.role === 'admin',
     },
     {
       href: '/profil',

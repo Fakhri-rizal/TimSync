@@ -1,6 +1,13 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { ArrowRight, ClipboardList, FolderKanban, Users, UserCircle } from 'lucide-react';
+import {
+  ArrowRight,
+  ClipboardList,
+  FolderKanban,
+  History,
+  Users,
+  UserCircle,
+} from 'lucide-react';
 import { getCurrentUserProfile } from '@/lib/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { AppShell } from '@/components/AppShell';
@@ -143,6 +150,28 @@ export default async function DashboardPage({
                       ? 'Kelola Ketua'
                       : 'Kelola Anggota'}
                 </span>
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            </div>
+          )}
+
+          {profile.role === 'admin' && (
+            <div className="flex flex-col justify-between rounded-[10px] border border-[#E5E7EB] bg-white p-5">
+              <div>
+                <div className="flex items-center gap-2 text-sm font-medium text-[#6B7280]">
+                  <History className="h-4 w-4 text-[#1E3A5F]" />
+                  <span>Riwayat Aktivitas</span>
+                </div>
+                <p className="mt-3 text-sm text-[#4B5563]">
+                  Pantau seluruh aktivitas login, perubahan tugas, dan akun,
+                  serta ekspor laporan CSV.
+                </p>
+              </div>
+              <Link
+                href="/riwayat"
+                className="mt-4 inline-flex min-h-[44px] items-center gap-1.5 text-sm font-medium text-[#1E3A5F] hover:underline"
+              >
+                <span>Buka Riwayat</span>
                 <ArrowRight className="h-4 w-4" />
               </Link>
             </div>

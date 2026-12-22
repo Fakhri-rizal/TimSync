@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -10,18 +10,23 @@ import {
   ExternalLink,
   FileUp,
   Link2,
+  MessageSquare,
   Pencil,
   RotateCcw,
+  Send,
   Trash2,
   AlertTriangle,
 } from 'lucide-react';
 import {
   isAssigneeOverdue,
+  ROLE_LABELS,
   type Task,
+  type TaskNote,
   type TaskPriority,
   type TaskStatus,
   type UserRole,
 } from '@/types/database';
+import { createClient as createBrowserSupabase } from '@/lib/supabase/client';
 import {
   BlockedBadge,
   formatDeadlineWIB,
@@ -36,6 +41,7 @@ interface TaskDetailClientProps {
   role: UserRole;
   currentUserId: string;
   initialTask: Task;
+  initialNotes: TaskNote[];
 }
 
 const MEMBER_ALLOWED_STATUSES: { value: Exclude<TaskStatus, 'selesai'>; label: string }[] = [
@@ -48,10 +54,14 @@ export function TaskDetailClient({
   role,
   currentUserId,
   initialTask,
+  initialNotes,
 }: TaskDetailClientProps) {
   const router = useRouter();
   const { showToast } = useToast();
   const [task, setTask] = useState<Task>(initialTask);
+  const [notes, setNotes] = useState<TaskNote[]>(initialNotes);
+  const [noteInput, setNoteInput] = useState('');
+  const [sendingNote, setSendingNote] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [busy, setBusy] = useState(false);
@@ -87,6 +97,88 @@ export function TaskDetailClient({
   // Return Task Note (Ketua)
   const [returningUserId, setReturningUserId] = useState<string | null>(null);
   const [returnNote, setReturnNote] = useState('');
+
+  const refreshTaskAndNotes = useCallback(async () => {
+    try {
+      const [taskRes, notesRes] = await Promise.all([
+        fetch(`/api/tasks/${task.id}`),
+        fetch(`/api/tasks/${task.id}/notes`),
+      ]);
+      if (taskRes.ok) {
+        const tData = await taskRes.json();
+        if (tData.task) setTask(tData.task);
+      }
+      if (notesRes.ok) {
+        const nData = await notesRes.json();
+        if (nData.notes) setNotes(nData.notes);
+      }
+    } catch {
+      // Abaikan error jaringan sesaat pada realtime sync
+    }
+  }, [task.id]);
+
+  useEffect(() => {
+    const supabase = createBrowserSupabase();
+    const channel = supabase
+      .channel(`task-detail-${task.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'task_notes',
+          filter: `task_id=eq.${task.id}`,
+        },
+        () => {
+          void refreshTaskAndNotes();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'task_assignees',
+          filter: `task_id=eq.${task.id}`,
+        },
+        () => {
+          void refreshTaskAndNotes();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [task.id, refreshTaskAndNotes]);
+
+  async function handleSendNote(e: React.FormEvent) {
+    e.preventDefault();
+    if (sendingNote || !noteInput.trim()) return;
+    setSendingNote(true);
+    const toastId = showToast('loading', 'Mengirim note...');
+    try {
+      const res = await fetch(`/api/tasks/${task.id}/notes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: noteInput.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast('error', data.error || 'Gagal mengirim note.', toastId);
+        return;
+      }
+      setNotes((prev) =>
+        prev.some((n) => n.id === data.note.id) ? prev : [...prev, data.note]
+      );
+      setNoteInput('');
+      showToast('success', 'Note berhasil dikirim.', toastId);
+    } catch {
+      showToast('error', 'Gagal terhubung ke server.', toastId);
+    } finally {
+      setSendingNote(false);
+    }
+  }
 
   async function mutateAssignee(payload: Record<string, unknown>, okText: string) {
     if (busy) return false;
@@ -679,6 +771,79 @@ export function TaskDetailClient({
         onConfirm={handleDeleteTask}
         onCancel={() => setShowDeleteConfirm(false)}
       />
+
+      {/* Bagian Note / Komentar Tugas */}
+      <div className="rounded-[10px] border border-[#E5E7EB] bg-white p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-[#1F2933]">
+            <MessageSquare className="h-5 w-5 text-[#1E3A5F]" />
+            <span>Note & Diskusi ({notes.length})</span>
+          </h2>
+          <span className="text-xs text-[#6B7280]">Sinkronisasi langsung</span>
+        </div>
+
+        {notes.length === 0 ? (
+          <p className="rounded-[10px] border border-dashed border-[#E5E7EB] bg-[#FAFAF8] p-4 text-center text-sm text-[#6B7280]">
+            Belum ada note pada tugas ini.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {notes.map((n) => (
+              <div
+                key={n.id}
+                className={`rounded-[10px] border p-3.5 text-sm ${
+                  n.is_return_note
+                    ? 'border-amber-200 bg-amber-50'
+                    : 'border-[#E5E7EB] bg-[#FAFAF8]'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-[#1F2933]">
+                      {n.author?.full_name ?? 'Pengguna'}
+                    </span>
+                    {n.author?.role && (
+                      <span className="rounded-full border border-[#E5E7EB] bg-white px-2 py-0.5 text-[11px] font-medium text-[#4B5563]">
+                        {ROLE_LABELS[n.author.role]}
+                      </span>
+                    )}
+                    {n.is_return_note && (
+                      <span className="rounded-full bg-amber-200/70 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                        Note Pengembalian
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-xs text-[#6B7280]">
+                    {formatDeadlineWIB(n.created_at)} WIB
+                  </span>
+                </div>
+                <p className="mt-2 whitespace-pre-wrap text-[#1F2933]">
+                  {n.content}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <form onSubmit={handleSendNote} className="space-y-3 pt-2">
+          <textarea
+            rows={2}
+            required
+            value={noteInput}
+            onChange={(e) => setNoteInput(e.target.value)}
+            placeholder="Tulis note atau balasan untuk tugas ini..."
+            className="w-full rounded-[10px] border border-[#E5E7EB] p-3 text-sm outline-none focus:border-[#1E3A5F]"
+          />
+          <button
+            type="submit"
+            disabled={sendingNote || !noteInput.trim()}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-[10px] bg-[#1E3A5F] px-5 text-sm font-semibold text-white transition hover:bg-[#162C49] disabled:opacity-50"
+          >
+            <Send className="h-4 w-4" />
+            <span>{sendingNote ? 'Mengirim...' : 'Kirim Note'}</span>
+          </button>
+        </form>
+      </div>
     </div>
   );
 }

@@ -15,11 +15,7 @@ export function generateRandomInternalEmail(): string {
   return `usr_${id}@internal.timsync.local`;
 }
 
-/**
- * Mengambil profil pengguna yang sedang login beserta data timnya.
- * Menggunakan React.cache() per-request agar tidak terjadi query ganda dalam satu render.
- */
-export const getCurrentUserProfile = cache(async (): Promise<Profile | null> => {
+const fetchProfileUncached = cache(async (): Promise<Profile | null> => {
   try {
     const supabase = await createClient();
     const {
@@ -47,6 +43,21 @@ export const getCurrentUserProfile = cache(async (): Promise<Profile | null> => 
     return null;
   }
 });
+
+/**
+ * Mengambil profil pengguna yang sedang login beserta data timnya.
+ * Secara default menolak akun yang belum mengganti password awal (must_change_password = true).
+ */
+export async function getCurrentUserProfile(options?: {
+  allowMustChangePassword?: boolean;
+}): Promise<Profile | null> {
+  const profile = await fetchProfileUncached();
+  if (!profile) return null;
+  if (!options?.allowMustChangePassword && profile.must_change_password) {
+    return null;
+  }
+  return profile;
+}
 
 export function hasRole(profile: Profile | null, roles: UserRole[]): boolean {
   if (!profile) return false;

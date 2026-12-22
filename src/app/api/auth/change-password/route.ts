@@ -15,7 +15,9 @@ const changePasswordSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const profile = await getCurrentUserProfile();
+    const profile = await getCurrentUserProfile({
+      allowMustChangePassword: true,
+    });
     if (!profile) {
       return NextResponse.json(
         { error: 'Sesi tidak valid.' },

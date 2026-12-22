@@ -39,10 +39,10 @@ function sanitizeDetails(
  * Mencatat aktivitas ke tabel audit_logs (append-only).
  * Tidak pernah menyimpan password atau rahasia.
  */
-export async function recordAuditLog(input: AuditLogInput): Promise<void> {
+export async function recordAuditLog(input: AuditLogInput): Promise<boolean> {
   try {
     const admin = createAdminClient();
-    await admin.from('audit_logs').insert({
+    const { error } = await admin.from('audit_logs').insert({
       actor_id: input.actorId ?? null,
       actor_username: input.actorUsername,
       actor_role: input.actorRole,
@@ -53,7 +53,13 @@ export async function recordAuditLog(input: AuditLogInput): Promise<void> {
       target_id: input.targetId ?? null,
       details: sanitizeDetails(input.details),
     });
+    if (error) {
+      console.error('[AUDIT_LOG_FAILED]', input.action, error.message);
+      return false;
+    }
+    return true;
   } catch (err) {
-    console.error('[AUDIT_LOG_ERROR]', err);
+    console.error('[AUDIT_LOG_ERROR]', input.action, err);
+    return false;
   }
 }

@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, after } from 'next/server';
 import { z } from 'zod';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -211,15 +211,17 @@ export async function POST(request: Request) {
         .eq('id', profile.id);
     }
 
-    void recordAuditLog({
-      actorId: profile.id,
-      actorUsername: profile.username,
-      actorRole: profile.role,
-      teamId: targetTeamId,
-      teamName: targetTeamName,
-      action: 'LOGIN_BERHASIL',
-      targetType: 'profile',
-      targetId: profile.id,
+    after(async () => {
+      await recordAuditLog({
+        actorId: profile.id,
+        actorUsername: profile.username,
+        actorRole: profile.role,
+        teamId: targetTeamId,
+        teamName: targetTeamName,
+        action: 'LOGIN_BERHASIL',
+        targetType: 'profile',
+        targetId: profile.id,
+      });
     });
 
     return NextResponse.json({

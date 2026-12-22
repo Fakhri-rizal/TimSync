@@ -49,6 +49,31 @@ export interface TaskAssignee {
   user?: Pick<Profile, 'id' | 'username' | 'full_name' | 'role'> | null;
 }
 
+export interface TaskNote {
+  id: string;
+  task_id: string;
+  team_id: string;
+  author_id: string;
+  content: string;
+  is_return_note: boolean;
+  created_at: string;
+  author?: Pick<Profile, 'id' | 'username' | 'full_name' | 'role'> | null;
+}
+
+export interface AuditLog {
+  id: string;
+  actor_id: string | null;
+  actor_username: string;
+  actor_role: string;
+  team_id: string | null;
+  team_name: string | null;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
 export interface Task {
   id: string;
   team_id: string;

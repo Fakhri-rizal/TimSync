@@ -31,6 +31,14 @@ function extractSetCookies(headers: Headers): string {
     .join('; ');
 }
 
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 !== 0
+    ? sorted[mid]
+    : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
 async function timeMs(fn: () => Promise<void>): Promise<number> {
   const start = performance.now();
   await fn();
@@ -40,10 +48,14 @@ async function timeMs(fn: () => Promise<void>): Promise<number> {
 async function main() {
   loadEnvLocal();
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+  const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
   const secretKey = process.env.SUPABASE_SECRET_KEY!;
   const baseUrl = process.env.TEST_BASE_URL || 'http://localhost:3000';
 
   const admin = createClient(supabaseUrl, secretKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+  const anonClient = createClient(supabaseUrl, publishableKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
@@ -74,17 +86,17 @@ async function main() {
       must_change_password: false,
       is_active: true,
     });
-    return authData.user.id;
+    return { id: authData.user.id, email };
   }
 
   try {
-    const manproId = await createUser(`manpro_${runId}`, 'manpro', null);
+    const manpro = await createUser(`manpro_${runId}`, 'manpro', null);
     const { data: team } = await admin
       .from('teams')
       .insert({
         name: `Tim Perf ${runId}`,
         code: `PF${runId.toUpperCase()}`,
-        created_by: manproId,
+        created_by: manpro.id,
         is_active: true,
       })
       .select('*')
@@ -92,79 +104,103 @@ async function main() {
     createdTeamId = team!.id;
 
     const ketuaUsername = `ketua_${runId}`;
-    await createUser(ketuaUsername, 'ketua', createdTeamId);
-    const anggotaId = await createUser(
-      `anggota_${runId}`,
-      'anggota',
-      createdTeamId
-    );
+    const ketua = await createUser(ketuaUsername, 'ketua', createdTeamId);
+
+    const loginRuns: number[] = [];
+    const loginDbLookupRuns: number[] = [];
+    const loginAuthRuns: number[] = [];
+    const dashRuns: number[] = [];
+    const tugasRuns: number[] = [];
 
     let cookie = '';
-    const loginMs = await timeMs(async () => {
-      const res = await fetch(`${baseUrl}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'team',
-          teamCode: team!.code,
-          username: ketuaUsername,
+
+    for (let i = 0; i < 5; i++) {
+      // Rincian langkah Login: (a) DB lookup team+profile, (b) Auth signInWithPassword
+      const dbMs = await timeMs(async () => {
+        await admin.from('teams').select('id').eq('code', team!.code).maybeSingle();
+        await admin
+          .from('profiles')
+          .select('id')
+          .eq('team_id', createdTeamId)
+          .ilike('username', ketuaUsername)
+          .maybeSingle();
+      });
+      loginDbLookupRuns.push(dbMs);
+
+      const authMs = await timeMs(async () => {
+        await anonClient.auth.signInWithPassword({
+          email: ketua.email,
           password: tempPassword,
-        }),
+        });
       });
-      if (!res.ok) throw new Error(`Login gagal: ${res.status}`);
-      cookie = extractSetCookies(res.headers);
+      loginAuthRuns.push(authMs);
+
+      const fullLoginMs = await timeMs(async () => {
+        const res = await fetch(`${baseUrl}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'team',
+            teamCode: team!.code,
+            username: ketuaUsername,
+            password: tempPassword,
+          }),
+        });
+        if (!res.ok) throw new Error(`Login gagal: ${res.status}`);
+        cookie = extractSetCookies(res.headers);
+      });
+      loginRuns.push(fullLoginMs);
+    }
+
+    for (let i = 0; i < 5; i++) {
+      const dMs = await timeMs(async () => {
+        const res = await fetch(`${baseUrl}/dashboard`, {
+          headers: { Cookie: cookie },
+        });
+        if (!res.ok) throw new Error(`Dashboard gagal: ${res.status}`);
+        await res.text();
+      });
+      dashRuns.push(dMs);
+
+      const tMs = await timeMs(async () => {
+        const res = await fetch(`${baseUrl}/tugas`, {
+          headers: { Cookie: cookie },
+        });
+        if (!res.ok) throw new Error(`Tugas gagal: ${res.status}`);
+        await res.text();
+      });
+      tugasRuns.push(tMs);
+    }
+
+    // Rincian langkah SSR halaman /tugas (DB query tasks + members)
+    const tasksDbMs = await timeMs(async () => {
+      await Promise.all([
+        admin.from('tasks').select('id').eq('team_id', createdTeamId),
+        admin
+          .from('profiles')
+          .select('id, username, full_name')
+          .eq('team_id', createdTeamId)
+          .eq('role', 'anggota'),
+      ]);
     });
 
-    const dashMs = await timeMs(async () => {
-      const res = await fetch(`${baseUrl}/dashboard`, {
-        headers: { Cookie: cookie },
-      });
-      if (!res.ok) throw new Error(`Dashboard gagal: ${res.status}`);
-      await res.text();
-    });
-
-    const menuTugasMs = await timeMs(async () => {
-      const res = await fetch(`${baseUrl}/tugas`, {
-        headers: { Cookie: cookie },
-      });
-      if (!res.ok) throw new Error(`Menu tugas gagal: ${res.status}`);
-      await res.text();
-    });
-
-    const menuAnggotaMs = await timeMs(async () => {
-      const res = await fetch(`${baseUrl}/anggota`, {
-        headers: { Cookie: cookie },
-      });
-      if (!res.ok) throw new Error(`Menu anggota gagal: ${res.status}`);
-      await res.text();
-    });
-
-    const saveTaskMs = await timeMs(async () => {
-      const res = await fetch(`${baseUrl}/api/tasks`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Cookie: cookie,
-        },
-        body: JSON.stringify({
-          title: `Tugas Benchmark ${runId}`,
-          description: 'Uji kecepatan simpan tugas',
-          priority: 'sedang',
-          deadline: new Date(Date.now() + 86400000).toISOString(),
-          assignAll: false,
-          assigneeIds: [anggotaId],
-        }),
-      });
-      if (!res.ok) throw new Error(`Simpan tugas gagal: ${res.status}`);
-      await res.json();
-    });
-
-    console.log('=== HASIL BENCHMARK PERFORMA (BUILD PRODUKSI) ===');
-    console.log(`1. Login (POST /api/auth/login): ${loginMs} ms`);
-    console.log(`2. Buka Dasbor (GET /dashboard): ${dashMs} ms`);
-    console.log(`3. Pindah Menu Tugas (GET /tugas): ${menuTugasMs} ms`);
-    console.log(`4. Pindah Menu Anggota (GET /anggota): ${menuAnggotaMs} ms`);
-    console.log(`5. Simpan Tugas (POST /api/tasks): ${saveTaskMs} ms`);
+    console.log('=== HASIL BENCHMARK MEDIAN 5X (BUILD PRODUKSI) ===');
+    console.log(
+      `1. Login (POST /api/auth/login): median ${median(loginRuns)} ms (runs: ${loginRuns.join(', ')})`
+    );
+    console.log(
+      `   - Rincian lookup DB (teams+profiles): median ${median(loginDbLookupRuns)} ms`
+    );
+    console.log(
+      `   - Rincian Supabase Auth signInWithPassword: median ${median(loginAuthRuns)} ms`
+    );
+    console.log(
+      `2. Buka Dasbor (GET /dashboard): median ${median(dashRuns)} ms (runs: ${dashRuns.join(', ')})`
+    );
+    console.log(
+      `3. Pindah Menu Tugas (GET /tugas): median ${median(tugasRuns)} ms (runs: ${tugasRuns.join(', ')})`
+    );
+    console.log(`   - Rincian query paralel DB /tugas: ${tasksDbMs} ms`);
   } finally {
     if (createdTeamId) {
       await admin.from('tasks').delete().eq('team_id', createdTeamId);

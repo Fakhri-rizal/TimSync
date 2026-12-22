@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, after } from 'next/server';
 import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getCurrentUserProfile } from '@/lib/auth';
@@ -127,21 +127,23 @@ export async function POST(request: Request) {
       );
     }
 
-    void recordAuditLog({
-      actorId: profile.id,
-      actorUsername: profile.username,
-      actorRole: profile.role,
-      teamId: profile.team_id,
-      teamName: profile.team?.name ?? null,
-      action: 'BUAT_TUGAS',
-      targetType: 'task',
-      targetId: task.id,
-      details: {
-        title: task.title,
-        priority: task.priority,
-        deadline: task.deadline,
-        assignee_count: targetIds.length,
-      },
+    after(async () => {
+      await recordAuditLog({
+        actorId: profile.id,
+        actorUsername: profile.username,
+        actorRole: profile.role,
+        teamId: profile.team_id,
+        teamName: profile.team?.name ?? null,
+        action: 'BUAT_TUGAS',
+        targetType: 'task',
+        targetId: task.id,
+        details: {
+          title: task.title,
+          priority: task.priority,
+          deadline: task.deadline,
+          assignee_count: targetIds.length,
+        },
+      });
     });
 
     const createdFull = (await getScopedTaskById(profile, task.id)) ?? task;

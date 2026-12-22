@@ -5,7 +5,9 @@ import { recordAuditLog } from '@/lib/audit';
 
 export async function POST() {
   try {
-    const profile = await getCurrentUserProfile();
+    const profile = await getCurrentUserProfile({
+      allowMustChangePassword: true,
+    });
     const supabase = await createClient();
     await supabase.auth.signOut();
 

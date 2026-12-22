@@ -149,6 +149,14 @@ export async function PATCH(
           );
         }
 
+        await admin.from('task_notes').insert({
+          task_id: taskId,
+          team_id: task.team_id,
+          author_id: profile.id,
+          content: data.return_note,
+          is_return_note: true,
+        });
+
         await recordAuditLog({
           actorId: profile.id,
           actorUsername: profile.username,
