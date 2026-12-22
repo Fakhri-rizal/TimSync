@@ -1,9 +1,10 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, after } from 'next/server';
 import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getCurrentUserProfile } from '@/lib/auth';
 import { getScopedTaskById } from '@/lib/tasks';
 import { recordAuditLog } from '@/lib/audit';
+import { dispatchNotification } from '@/lib/notifications/dispatch';
 
 const createNoteSchema = z.object({
   content: z
@@ -115,19 +116,39 @@ export async function POST(
       );
     }
 
-    await recordAuditLog({
-      actorId: profile.id,
-      actorUsername: profile.username,
-      actorRole: profile.role,
-      teamId: task.team_id,
-      teamName: task.team?.name ?? null,
-      action: 'TAMBAH_NOTE',
-      targetType: 'task',
-      targetId: taskId,
-      details: {
-        title: task.title,
-        note_id: created.id,
-      },
+    const recipientIds = Array.from(
+      new Set([
+        task.created_by,
+        ...task.assignees.map((a) => a.user_id),
+      ])
+    ).filter((uid) => uid !== profile.id);
+
+    after(async () => {
+      await Promise.all([
+        recordAuditLog({
+          actorId: profile.id,
+          actorUsername: profile.username,
+          actorRole: profile.role,
+          teamId: task.team_id,
+          teamName: task.team?.name ?? null,
+          action: 'TAMBAH_NOTE',
+          targetType: 'task',
+          targetId: taskId,
+          details: {
+            title: task.title,
+            note_id: created.id,
+          },
+        }),
+        dispatchNotification({
+          userIds: recipientIds,
+          teamId: task.team_id,
+          taskId,
+          type: 'note_baru',
+          title: 'Note Baru pada Tugas',
+          body: `${profile.full_name} menambahkan note di "${task.title}": ${parsed.data.content.slice(0, 100)}`,
+          url: `/tugas/${taskId}`,
+        }),
+      ]);
     });
 
     return NextResponse.json({ note: created }, { status: 201 });

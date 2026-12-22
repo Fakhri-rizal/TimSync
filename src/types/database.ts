@@ -60,6 +60,34 @@ export interface TaskNote {
   author?: Pick<Profile, 'id' | 'username' | 'full_name' | 'role'> | null;
 }
 
+export type NotificationType =
+  | 'tugas_baru'
+  | 'note_baru'
+  | 'ubah_status'
+  | 'h_minus_1'
+  | 'terlambat'
+  | 'ingatkan';
+
+export interface AppNotification {
+  id: string;
+  user_id: string;
+  team_id: string | null;
+  task_id: string | null;
+  type: NotificationType;
+  title: string;
+  body: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface TaskReminder {
+  id: string;
+  task_id: string;
+  recipient_id: string;
+  sender_id: string;
+  last_reminded_at: string;
+}
+
 export interface AuditLog {
   id: string;
   actor_id: string | null;

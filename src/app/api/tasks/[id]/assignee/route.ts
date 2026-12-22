@@ -1,9 +1,11 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, after } from 'next/server';
 import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getCurrentUserProfile } from '@/lib/auth';
 import { getScopedTaskById } from '@/lib/tasks';
 import { recordAuditLog } from '@/lib/audit';
+import { dispatchNotification } from '@/lib/notifications/dispatch';
+import { TASK_STATUS_LABELS } from '@/types/database';
 
 const assigneeMutationSchema = z.discriminatedUnion('action', [
   z.object({
@@ -116,19 +118,32 @@ export async function PATCH(
           );
         }
 
-        await recordAuditLog({
-          actorId: profile.id,
-          actorUsername: profile.username,
-          actorRole: profile.role,
-          teamId: task.team_id,
-          teamName: task.team?.name ?? null,
-          action: 'SETUJUI_TUGAS',
-          targetType: 'task',
-          targetId: taskId,
-          details: {
-            assignee_user_id: data.assignee_user_id,
-            title: task.title,
-          },
+        after(async () => {
+          await Promise.all([
+            recordAuditLog({
+              actorId: profile.id,
+              actorUsername: profile.username,
+              actorRole: profile.role,
+              teamId: task.team_id,
+              teamName: task.team?.name ?? null,
+              action: 'SETUJUI_TUGAS',
+              targetType: 'task',
+              targetId: taskId,
+              details: {
+                assignee_user_id: data.assignee_user_id,
+                title: task.title,
+              },
+            }),
+            dispatchNotification({
+              userIds: [data.assignee_user_id],
+              teamId: task.team_id,
+              taskId,
+              type: 'ubah_status',
+              title: 'Tugas Disetujui Selesai',
+              body: `${profile.full_name} menyetujui tugas "${task.title}" sebagai Selesai.`,
+              url: `/tugas/${taskId}`,
+            }),
+          ]);
         });
       } else {
         const { error } = await admin
@@ -157,20 +172,33 @@ export async function PATCH(
           is_return_note: true,
         });
 
-        await recordAuditLog({
-          actorId: profile.id,
-          actorUsername: profile.username,
-          actorRole: profile.role,
-          teamId: task.team_id,
-          teamName: task.team?.name ?? null,
-          action: 'KEMBALIKAN_TUGAS',
-          targetType: 'task',
-          targetId: taskId,
-          details: {
-            assignee_user_id: data.assignee_user_id,
-            return_note: data.return_note,
-            title: task.title,
-          },
+        after(async () => {
+          await Promise.all([
+            recordAuditLog({
+              actorId: profile.id,
+              actorUsername: profile.username,
+              actorRole: profile.role,
+              teamId: task.team_id,
+              teamName: task.team?.name ?? null,
+              action: 'KEMBALIKAN_TUGAS',
+              targetType: 'task',
+              targetId: taskId,
+              details: {
+                assignee_user_id: data.assignee_user_id,
+                return_note: data.return_note,
+                title: task.title,
+              },
+            }),
+            dispatchNotification({
+              userIds: [data.assignee_user_id],
+              teamId: task.team_id,
+              taskId,
+              type: 'ubah_status',
+              title: 'Tugas Dikembalikan Ketua',
+              body: `${profile.full_name} mengembalikan tugas "${task.title}": ${data.return_note}`,
+              url: `/tugas/${taskId}`,
+            }),
+          ]);
         });
       }
 
@@ -208,20 +236,33 @@ export async function PATCH(
         );
       }
 
-      await recordAuditLog({
-        actorId: profile.id,
-        actorUsername: profile.username,
-        actorRole: profile.role,
-        teamId: task.team_id,
-        teamName: task.team?.name ?? null,
-        action: 'UBAH_STATUS_TUGAS',
-        targetType: 'task',
-        targetId: taskId,
-        details: {
-          from: ownAssignment.status,
-          to: data.status,
-          title: task.title,
-        },
+      after(async () => {
+        await Promise.all([
+          recordAuditLog({
+            actorId: profile.id,
+            actorUsername: profile.username,
+            actorRole: profile.role,
+            teamId: task.team_id,
+            teamName: task.team?.name ?? null,
+            action: 'UBAH_STATUS_TUGAS',
+            targetType: 'task',
+            targetId: taskId,
+            details: {
+              from: ownAssignment.status,
+              to: data.status,
+              title: task.title,
+            },
+          }),
+          dispatchNotification({
+            userIds: task.created_by !== profile.id ? [task.created_by] : [],
+            teamId: task.team_id,
+            taskId,
+            type: 'ubah_status',
+            title: 'Perubahan Status Tugas',
+            body: `${profile.full_name} mengubah status "${task.title}" menjadi ${TASK_STATUS_LABELS[data.status]}.`,
+            url: `/tugas/${taskId}`,
+          }),
+        ]);
       });
     } else if (data.action === 'toggle_blocked') {
       if (data.is_blocked && !data.blocked_reason?.trim()) {
@@ -249,19 +290,36 @@ export async function PATCH(
         );
       }
 
-      await recordAuditLog({
-        actorId: profile.id,
-        actorUsername: profile.username,
-        actorRole: profile.role,
-        teamId: task.team_id,
-        teamName: task.team?.name ?? null,
-        action: data.is_blocked ? 'TANDAI_TERKENDALA' : 'HAPUS_TERKENDALA',
-        targetType: 'task',
-        targetId: taskId,
-        details: {
-          reason: data.is_blocked ? data.blocked_reason : null,
-          title: task.title,
-        },
+      after(async () => {
+        await Promise.all([
+          recordAuditLog({
+            actorId: profile.id,
+            actorUsername: profile.username,
+            actorRole: profile.role,
+            teamId: task.team_id,
+            teamName: task.team?.name ?? null,
+            action: data.is_blocked ? 'TANDAI_TERKENDALA' : 'HAPUS_TERKENDALA',
+            targetType: 'task',
+            targetId: taskId,
+            details: {
+              reason: data.is_blocked ? data.blocked_reason : null,
+              title: task.title,
+            },
+          }),
+          ...(data.is_blocked && task.created_by !== profile.id
+            ? [
+                dispatchNotification({
+                  userIds: [task.created_by],
+                  teamId: task.team_id,
+                  taskId,
+                  type: 'ubah_status',
+                  title: 'Tugas Terkendala',
+                  body: `${profile.full_name} melaporkan kendala pada "${task.title}": ${data.blocked_reason}`,
+                  url: `/tugas/${taskId}`,
+                }),
+              ]
+            : []),
+        ]);
       });
     } else if (data.action === 'save_link_evidence') {
       const { error } = await admin

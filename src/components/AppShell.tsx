@@ -8,6 +8,7 @@ import {
   ClipboardList,
   Users,
   FolderKanban,
+  Bell,
   History,
   UserCircle,
   LogOut,
@@ -29,10 +30,50 @@ export function AppShell({ profile, children }: AppShellProps) {
   const { showToast } = useToast();
   const [loggingOut, setLoggingOut] = useState(false);
   const [navigatingTo, setNavigatingTo] = useState<string | null>(null);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   useEffect(() => {
     setNavigatingTo(null);
   }, [pathname]);
+
+  useEffect(() => {
+    let active = true;
+    const fetchUnread = async () => {
+      try {
+        const res = await fetch('/api/notifications');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (active && typeof data.unreadCount === 'number') {
+          setUnreadCount(data.unreadCount);
+        }
+      } catch {
+        // Abaikan error sesaat
+      }
+    };
+    void fetchUnread();
+
+    const supabase = createBrowserSupabase();
+    const channel = supabase
+      .channel(`unread-badge-${profile.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'notifications',
+          filter: `user_id=eq.${profile.id}`,
+        },
+        () => {
+          void fetchUnread();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      void supabase.removeChannel(channel);
+    };
+  }, [profile.id]);
 
   const navItems = [
     {
@@ -69,6 +110,13 @@ export function AppShell({ profile, children }: AppShellProps) {
       label: 'Riwayat',
       icon: History,
       visible: profile.role === 'admin',
+    },
+    {
+      href: '/notifikasi',
+      label: 'Notifikasi',
+      icon: Bell,
+      visible: true,
+      badge: unreadCount,
     },
     {
       href: '/profil',
@@ -151,7 +199,18 @@ export function AppShell({ profile, children }: AppShellProps) {
                 ) : (
                   <Icon className="h-5 w-5 shrink-0" />
                 )}
-                <span>{item.label}</span>
+                <span className="flex-1">{item.label}</span>
+                {typeof item.badge === 'number' && item.badge > 0 && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                      active
+                        ? 'bg-white text-[#1E3A5F]'
+                        : 'bg-[#1E3A5F] text-white'
+                    }`}
+                  >
+                    {item.badge > 99 ? '99+' : item.badge}
+                  </span>
+                )}
               </Link>
             );
           })}
@@ -195,15 +254,29 @@ export function AppShell({ profile, children }: AppShellProps) {
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={handleLogout}
-            disabled={loggingOut}
-            aria-label="Keluar"
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] border border-[#E5E7EB] text-red-600 hover:bg-red-50 disabled:opacity-50"
-          >
-            <LogOut className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/notifikasi"
+              aria-label="Notifikasi"
+              className="relative flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] border border-[#E5E7EB] text-[#1E3A5F] hover:bg-gray-50"
+            >
+              <Bell className="h-5 w-5" />
+              {unreadCount > 0 && (
+                <span className="absolute right-1.5 top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white">
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </span>
+              )}
+            </Link>
+            <button
+              type="button"
+              onClick={handleLogout}
+              disabled={loggingOut}
+              aria-label="Keluar"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] border border-[#E5E7EB] text-red-600 hover:bg-red-50 disabled:opacity-50"
+            >
+              <LogOut className="h-5 w-5" />
+            </button>
+          </div>
         </header>
 
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 pb-28 md:px-8 md:py-8 md:pb-10">

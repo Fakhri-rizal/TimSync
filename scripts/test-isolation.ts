@@ -253,6 +253,22 @@ async function main() {
       throw new Error(`Gagal insert task_notes uji: ${noteAErr?.message}`);
     }
 
+    const { data: notifA, error: notifAErr } = await admin
+      .from('notifications')
+      .insert({
+        user_id: anggotaA.id,
+        team_id: teamA.id,
+        task_id: taskA.id,
+        type: 'tugas_baru',
+        title: `Notif Rahasia Anggota A ${runId}`,
+        body: 'Uji isolasi notifikasi',
+      })
+      .select('id')
+      .single();
+    if (notifAErr || !notifA) {
+      throw new Error(`Gagal insert notifications uji: ${notifAErr?.message}`);
+    }
+
     // =========================================================
     // BAGIAN 0: Kontrol Positif Tim A (Supabase Client RLS & Storage)
     // =========================================================
@@ -305,6 +321,16 @@ async function main() {
       '[Kontrol Positif RLS] Anggota Tim A baca task_notes Tim A',
       (ownNotesA?.length ?? 0) === 1,
       `Baris terbaca: ${ownNotesA?.length ?? 0}`
+    );
+
+    const { data: ownNotifA } = await clientAnggotaA
+      .from('notifications')
+      .select('id')
+      .eq('id', notifA.id);
+    record(
+      '[Kontrol Positif RLS] Anggota Tim A baca notifikasinya sendiri',
+      (ownNotifA?.length ?? 0) === 1,
+      `Baris terbaca: ${ownNotifA?.length ?? 0}`
     );
 
     // Uji Kolom Sensitif profiles tidak boleh terbaca pengguna lain
@@ -411,6 +437,16 @@ async function main() {
         `Baris terbaca: ${readNotesA?.length ?? 0}`
       );
 
+      const { data: readNotifA } = await clientAttacker
+        .from('notifications')
+        .select('id')
+        .eq('id', notifA.id);
+      record(
+        `[RLS] ${attacker.label} baca notifikasi Anggota Tim A via Supabase client`,
+        (readNotifA?.length ?? 0) === 0,
+        `Baris terbaca: ${readNotifA?.length ?? 0}`
+      );
+
       const { error: insertNoteErr } = await clientAttacker
         .from('task_notes')
         .insert({
@@ -428,33 +464,87 @@ async function main() {
       );
     }
 
-    // Uji Realtime Lintas Tim: Ketua Tim B subscribe ke task_notes Tim A
-    let receivedCrossTeamRealtime = false;
-    const rtChannel = clientKetuaB
-      .channel(`rt-attack-${runId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'task_notes',
-          filter: `task_id=eq.${taskA.id}`,
-        },
-        () => {
-          receivedCrossTeamRealtime = true;
-        }
-      )
-      .subscribe();
+    // Uji Realtime Lintas Tim & Kontrol Positif Realtime Tim A
+    const { data: sessA } = await clientAnggotaA.auth.getSession();
+    const { data: sessB } = await clientKetuaB.auth.getSession();
+    if (sessA.session?.access_token) {
+      await clientAnggotaA.realtime.setAuth(sessA.session.access_token);
+    }
+    if (sessB.session?.access_token) {
+      await clientKetuaB.realtime.setAuth(sessB.session.access_token);
+    }
 
-    await new Promise((r) => setTimeout(r, 1500));
+    let receivedCrossTeamRealtime = false;
+    let receivedOwnTeamRealtime = false;
+
+    const subBPromise = new Promise<void>((resolve) => {
+      const ch = clientKetuaB
+        .channel(`rt-attack-${runId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'task_notes',
+            filter: `task_id=eq.${taskA.id}`,
+          },
+          () => {
+            receivedCrossTeamRealtime = true;
+          }
+        )
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            resolve();
+          }
+        });
+      void ch;
+    });
+
+    const subAPromise = new Promise<void>((resolve) => {
+      const ch = clientAnggotaA
+        .channel(`rt-own-${runId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'task_notes',
+            filter: `task_id=eq.${taskA.id}`,
+          },
+          () => {
+            receivedOwnTeamRealtime = true;
+          }
+        )
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            resolve();
+          }
+        });
+      void ch;
+    });
+
+    await Promise.race([
+      Promise.all([subAPromise, subBPromise]),
+      new Promise((r) => setTimeout(r, 6000)),
+    ]);
+
     await admin.from('task_notes').insert({
       task_id: taskA.id,
       team_id: teamA.id,
       author_id: ketuaA.id,
       content: `Uji realtime lintas tim ${runId}`,
     });
-    await new Promise((r) => setTimeout(r, 1500));
-    await clientKetuaB.removeChannel(rtChannel);
+
+    for (let i = 0; i < 20 && !receivedOwnTeamRealtime; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    await clientKetuaB.removeAllChannels();
+    await clientAnggotaA.removeAllChannels();
+    record(
+      '[Kontrol Positif Realtime] Anggota Tim A menerima event Realtime task_notes Tim A',
+      receivedOwnTeamRealtime,
+      receivedOwnTeamRealtime ? 'Event diterima' : 'Tidak menerima event'
+    );
     record(
       '[Realtime RLS] Ketua Tim B tidak menerima event Realtime task_notes Tim A',
       !receivedCrossTeamRealtime,
@@ -746,6 +836,138 @@ async function main() {
           resAuditNonAdmin.status === 403,
           `HTTP ${resAuditNonAdmin.status}`
         );
+
+        // Notifikasi hanya terbaca pemiliknya via API
+        const resNotifKetuaA = await fetch(`${baseUrl}/api/notifications`, {
+          headers: { Cookie: cookieKetuaA },
+        });
+        const notifKetuaAData = await resNotifKetuaA.json();
+        const ketuaASeesAnggotaNotif = (
+          notifKetuaAData.notifications ?? []
+        ).some((n: { id: string }) => n.id === notifA.id);
+        record(
+          '[API] Ketua Tim A tidak melihat notifikasi milik Anggota Tim A',
+          resNotifKetuaA.status === 200 && !ketuaASeesAnggotaNotif,
+          `HTTP ${resNotifKetuaA.status}, bocor: ${ketuaASeesAnggotaNotif}`
+        );
+
+        // Jeda Ingatkan 3 jam (dua klik bersamaan + klik ketiga)
+        const [rem1, rem2] = await Promise.all([
+          fetch(`${baseUrl}/api/tasks/${taskA.id}/remind`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Cookie: cookieKetuaA,
+            },
+            body: JSON.stringify({ recipient_id: anggotaA.id }),
+          }),
+          fetch(`${baseUrl}/api/tasks/${taskA.id}/remind`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Cookie: cookieKetuaA,
+            },
+            body: JSON.stringify({ recipient_id: anggotaA.id }),
+          }),
+        ]);
+        const statuses = [rem1.status, rem2.status].sort();
+        record(
+          '[API] Jeda Ingatkan 3 jam: dua klik bersamaan -> 1 sukses (200) & 1 ditolak (429)',
+          statuses[0] === 200 && statuses[1] === 429,
+          `HTTP [${statuses.join(', ')}]`
+        );
+
+        const rem3 = await fetch(`${baseUrl}/api/tasks/${taskA.id}/remind`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Cookie: cookieKetuaA,
+          },
+          body: JSON.stringify({ recipient_id: anggotaA.id }),
+        });
+        record(
+          '[API] Jeda Ingatkan 3 jam: klik ketiga ditolak (429)',
+          rem3.status === 429,
+          `HTTP ${rem3.status}`
+        );
+
+        // Ketua Tim B tidak bisa mengingatkan tugas Tim A
+        const remCross = await fetch(`${baseUrl}/api/tasks/${taskA.id}/remind`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Cookie: cookieKetuaB,
+          },
+          body: JSON.stringify({ recipient_id: anggotaA.id }),
+        });
+        record(
+          '[API] Ketua Tim B ditolak mengingatkan tugas Tim A',
+          remCross.status === 403 || remCross.status === 404,
+          `HTTP ${remCross.status}`
+        );
+
+        // Cron tanpa secret ditolak (401)
+        const resCronNoAuth = await fetch(
+          `${baseUrl}/api/cron/deadline-reminders`
+        );
+        record(
+          '[API Cron] Cron tanpa secret ditolak (401)',
+          resCronNoAuth.status === 401,
+          `HTTP ${resCronNoAuth.status}`
+        );
+
+        // Cron dua kali tidak mengirim notifikasi dobel
+        const cronSecret = process.env.CRON_SECRET?.trim();
+        if (!cronSecret) {
+          record(
+            '[API Cron] Cron dua kali tidak dobel',
+            false,
+            'CRON_SECRET belum diset di environment.'
+          );
+        } else {
+          const { data: taskH1 } = await admin
+            .from('tasks')
+            .insert({
+              team_id: teamA.id,
+              title: `Tugas H-1 Cron ${runId}`,
+              description: 'Uji cron anti duplikasi',
+              priority: 'tinggi',
+              deadline: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+              created_by: ketuaA.id,
+            })
+            .select('id')
+            .single();
+
+          if (taskH1) {
+            await admin.from('task_assignees').insert({
+              task_id: taskH1.id,
+              user_id: anggotaA.id,
+              status: 'sedang_dikerjakan',
+            });
+          }
+
+          const resCron1 = await fetch(
+            `${baseUrl}/api/cron/deadline-reminders`,
+            { headers: { Authorization: `Bearer ${cronSecret}` } }
+          );
+          const cron1Json = await resCron1.json();
+
+          const resCron2 = await fetch(
+            `${baseUrl}/api/cron/deadline-reminders`,
+            { headers: { Authorization: `Bearer ${cronSecret}` } }
+          );
+          const cron2Json = await resCron2.json();
+
+          record(
+            '[API Cron] Cron dua kali berturut-turut tidak mengirim notifikasi dobel',
+            resCron1.status === 200 &&
+              resCron2.status === 200 &&
+              (cron1Json.hMinus1Sent ?? 0) >= 1 &&
+              (cron2Json.hMinus1Sent ?? 0) === 0 &&
+              (cron2Json.overdueSent ?? 0) === 0,
+            `Run 1 hMinus1=${cron1Json.hMinus1Sent}, Run 2 hMinus1=${cron2Json.hMinus1Sent}, overdue=${cron2Json.overdueSent}`
+          );
+        }
 
         // Akun belum ganti password ditolak API route
         const resMcpTasks = await fetch(`${baseUrl}/api/tasks`, {

@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { getCurrentUserProfile } from '@/lib/auth';
 import { getScopedTaskById, getScopedTasks } from '@/lib/tasks';
 import { recordAuditLog } from '@/lib/audit';
+import { dispatchNotification } from '@/lib/notifications/dispatch';
 
 const createTaskSchema = z.object({
   title: z
@@ -128,22 +129,33 @@ export async function POST(request: Request) {
     }
 
     after(async () => {
-      await recordAuditLog({
-        actorId: profile.id,
-        actorUsername: profile.username,
-        actorRole: profile.role,
-        teamId: profile.team_id,
-        teamName: profile.team?.name ?? null,
-        action: 'BUAT_TUGAS',
-        targetType: 'task',
-        targetId: task.id,
-        details: {
-          title: task.title,
-          priority: task.priority,
-          deadline: task.deadline,
-          assignee_count: targetIds.length,
-        },
-      });
+      await Promise.all([
+        recordAuditLog({
+          actorId: profile.id,
+          actorUsername: profile.username,
+          actorRole: profile.role,
+          teamId: profile.team_id,
+          teamName: profile.team?.name ?? null,
+          action: 'BUAT_TUGAS',
+          targetType: 'task',
+          targetId: task.id,
+          details: {
+            title: task.title,
+            priority: task.priority,
+            deadline: task.deadline,
+            assignee_count: targetIds.length,
+          },
+        }),
+        dispatchNotification({
+          userIds: targetIds,
+          teamId: profile.team_id,
+          taskId: task.id,
+          type: 'tugas_baru',
+          title: 'Tugas Baru Ditetapkan',
+          body: `${profile.full_name} menugaskan "${task.title}" kepada Anda.`,
+          url: `/tugas/${task.id}`,
+        }),
+      ]);
     });
 
     const createdFull = (await getScopedTaskById(profile, task.id)) ?? task;

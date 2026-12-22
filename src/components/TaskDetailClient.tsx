@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
+  BellRing,
   Calendar,
   CheckCircle2,
   ExternalLink,
@@ -23,6 +24,7 @@ import {
   type Task,
   type TaskNote,
   type TaskPriority,
+  type TaskReminder,
   type TaskStatus,
   type UserRole,
 } from '@/types/database';
@@ -42,6 +44,7 @@ interface TaskDetailClientProps {
   currentUserId: string;
   initialTask: Task;
   initialNotes: TaskNote[];
+  initialReminders: TaskReminder[];
 }
 
 const MEMBER_ALLOWED_STATUSES: { value: Exclude<TaskStatus, 'selesai'>; label: string }[] = [
@@ -55,11 +58,15 @@ export function TaskDetailClient({
   currentUserId,
   initialTask,
   initialNotes,
+  initialReminders,
 }: TaskDetailClientProps) {
   const router = useRouter();
   const { showToast } = useToast();
   const [task, setTask] = useState<Task>(initialTask);
   const [notes, setNotes] = useState<TaskNote[]>(initialNotes);
+  const [reminders, setReminders] = useState<TaskReminder[]>(initialReminders);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [remindingUserId, setRemindingUserId] = useState<string | null>(null);
   const [noteInput, setNoteInput] = useState('');
   const [sendingNote, setSendingNote] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -151,6 +158,59 @@ export function TaskDetailClient({
       void supabase.removeChannel(channel);
     };
   }, [task.id, refreshTaskAndNotes]);
+
+  useEffect(() => {
+    if (role !== 'ketua' && role !== 'manpro') return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [role]);
+
+  function getReminderRemainingMs(recipientId: string): number {
+    const rec = reminders.find((r) => r.recipient_id === recipientId);
+    if (!rec) return 0;
+    const diff =
+      new Date(rec.last_reminded_at).getTime() + 3 * 60 * 60 * 1000 - nowMs;
+    return diff > 0 ? diff : 0;
+  }
+
+  function formatCooldown(ms: number): string {
+    const totalSec = Math.ceil(ms / 1000);
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    if (h > 0) return `${h}j ${m}m ${s}d`;
+    if (m > 0) return `${m}m ${s}d`;
+    return `${s}d`;
+  }
+
+  async function handleRemind(recipientId: string, recipientName: string) {
+    if (remindingUserId) return;
+    setRemindingUserId(recipientId);
+    const toastId = showToast('loading', `Mengirim pengingat ke ${recipientName}...`);
+    try {
+      const res = await fetch(`/api/tasks/${task.id}/remind`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ recipient_id: recipientId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast('error', data.error || 'Gagal mengirim pengingat.', toastId);
+        return;
+      }
+      if (data.reminder) {
+        setReminders((prev) => {
+          const filtered = prev.filter((r) => r.recipient_id !== recipientId);
+          return [...filtered, data.reminder];
+        });
+      }
+      showToast('success', `Pengingat berhasil dikirim ke ${recipientName}.`, toastId);
+    } catch {
+      showToast('error', 'Gagal terhubung ke server.', toastId);
+    } finally {
+      setRemindingUserId(null);
+    }
+  }
 
   async function handleSendNote(e: React.FormEvent) {
     e.preventDefault();
@@ -541,6 +601,44 @@ export function TaskDetailClient({
                   </a>
                 </div>
               )}
+
+              {/* Tombol Ingatkan untuk Ketua & Manpro */}
+              {(role === 'ketua' || role === 'manpro') &&
+                a.status !== 'selesai' &&
+                (() => {
+                  const remMs = getReminderRemainingMs(a.user_id);
+                  const inCooldown = remMs > 0;
+                  const isSending = remindingUserId === a.user_id;
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E5E7EB] pt-3">
+                      <span className="text-xs text-[#6B7280]">
+                        {inCooldown
+                          ? `Jeda pengingat: sisa ${formatCooldown(remMs)}`
+                          : 'Kirim pengingat ke penerima ini'}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={inCooldown || isSending}
+                        onClick={() =>
+                          handleRemind(
+                            a.user_id,
+                            a.user?.full_name ?? a.user?.username ?? 'Anggota'
+                          )
+                        }
+                        className="flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[#1E3A5F] bg-white px-4 text-sm font-medium text-[#1E3A5F] transition hover:bg-[#FAFAF8] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <BellRing className="h-4 w-4" />
+                        <span>
+                          {isSending
+                            ? 'Mengirim...'
+                            : inCooldown
+                              ? `Tunggu ${formatCooldown(remMs)}`
+                              : 'Ingatkan'}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })()}
 
               {/* Kontrol untuk Anggota pada tugasnya sendiri */}
               {isOwn && a.status !== 'selesai' && (

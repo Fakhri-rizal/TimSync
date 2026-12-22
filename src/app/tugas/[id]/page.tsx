@@ -4,7 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { getScopedTaskById } from '@/lib/tasks';
 import { AppShell } from '@/components/AppShell';
 import { TaskDetailClient } from '@/components/TaskDetailClient';
-import type { TaskNote } from '@/types/database';
+import type { TaskNote, TaskReminder } from '@/types/database';
 
 export default async function TaskDetailPage({
   params,
@@ -18,7 +18,7 @@ export default async function TaskDetailPage({
   const { id } = await params;
   const admin = createAdminClient();
 
-  const [task, notesRes] = await Promise.all([
+  const [task, notesRes, remindersRes] = await Promise.all([
     getScopedTaskById(profile, id),
     admin
       .from('task_notes')
@@ -27,6 +27,9 @@ export default async function TaskDetailPage({
       )
       .eq('task_id', id)
       .order('created_at', { ascending: true }),
+    profile.role === 'ketua' || profile.role === 'manpro'
+      ? admin.from('task_reminders').select('*').eq('task_id', id)
+      : Promise.resolve({ data: [] }),
   ]);
 
   if (!task) notFound();
@@ -38,6 +41,7 @@ export default async function TaskDetailPage({
         currentUserId={profile.id}
         initialTask={task}
         initialNotes={(notesRes.data ?? []) as TaskNote[]}
+        initialReminders={(remindersRes.data ?? []) as TaskReminder[]}
       />
     </AppShell>
   );

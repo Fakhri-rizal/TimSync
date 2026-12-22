@@ -25,3 +25,10 @@ Dokumen ini menjelaskan seluruh variabel environment yang dibutuhkan oleh **TimS
 ## Perilaku Fallback Saat Kunci Belum Diisi
 - Jika `NEXT_PUBLIC_VAPID_PUBLIC_KEY` atau `VAPID_PRIVATE_KEY` belum diisi, fitur Web Push akan melewati pengiriman push nyata dan menulis simulasi pengiriman ke log server (`[SIMULASI WEB PUSH]`).
 - Jika `RESEND_API_KEY` belum diisi, pengiriman email akan menulis simulasi isi email ke log server (`[SIMULASI EMAIL]`) agar aplikasi tetap berjalan normal selama pengembangan.
+
+---
+
+## Penjadwalan Cron Pengingat Deadline (Tiap Jam, Zona Waktu Asia/Jakarta)
+Karena paket **Vercel Hobby** hanya mengizinkan cron 1 kali per hari, penjadwalan tiap jam (`0 * * * *`) menggunakan **Supabase `pg_cron` + `pg_net`** (lihat template di `supabase/migrations/0008_pg_cron_deadline_reminders.sql`) atau scheduler eksternal (seperti GitHub Actions `schedule` atau cron-job.org) yang memanggil:
+- `POST https://<APP_URL>/api/cron/deadline-reminders`
+- Header: `Authorization: Bearer <CRON_SECRET>`
